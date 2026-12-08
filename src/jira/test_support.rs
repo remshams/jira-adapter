@@ -1,6 +1,6 @@
 //! Test helpers for the Jira transport and the feature requests built on it.
 
-use std::io::{self, Read};
+use std::io::Read;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::thread;
 use std::time::Duration;
@@ -53,12 +53,4 @@ pub(crate) fn short_timeout_client(addr: SocketAddr, request_timeout: Duration) 
         request_timeout,
     )
     .unwrap()
-}
-
-pub(crate) fn assert_io_timeout(error: &io::Error) {
-    let source = error
-        .get_ref()
-        .and_then(|inner| inner.downcast_ref::<reqwest::Error>())
-        .expect("the read error should wrap a reqwest error");
-    assert!(source.is_timeout(), "{source:?}");
 }
