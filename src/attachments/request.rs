@@ -66,13 +66,21 @@ mod tests {
     use super::*;
     use crate::jira::client::MAX_METADATA_RESPONSE_BYTES;
     use crate::jira::test_support::{
-        AUTH_HEADER, assert_io_timeout, client, raw_server, short_timeout_client, stalled_server,
+        AUTH_HEADER, client, raw_server, short_timeout_client, stalled_server,
     };
     use httpmock::Method::GET;
     use httpmock::MockServer;
     use std::io::{Read, Write};
     use std::thread;
     use std::time::{Duration, Instant};
+
+    pub(crate) fn assert_io_timeout(error: &std::io::Error) {
+        let source = error
+            .get_ref()
+            .and_then(|inner| inner.downcast_ref::<reqwest::Error>())
+            .expect("the read error should wrap a reqwest error");
+        assert!(source.is_timeout(), "{source:?}");
+    }
 
     #[test]
     fn parses_only_the_modelled_attachment_metadata() {
