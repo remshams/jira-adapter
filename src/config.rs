@@ -311,8 +311,10 @@ impl Sources {
 }
 
 /// Names a path for messages, with the home directory shortened to `~` so
-/// the user name stays out of output that agents paste elsewhere.
+/// the user name stays out of output that agents paste elsewhere. Only an
+/// absolute home directory counts: an empty one would prefix every path.
 fn path_label(path: &Path, home: Option<&OsStr>) -> String {
+    let home = home.map(Path::new).filter(|home| home.is_absolute());
     match home.and_then(|home| path.strip_prefix(home).ok()) {
         Some(relative) => format!("~/{}", relative.display()),
         None => path.display().to_string(),
@@ -942,6 +944,10 @@ mod tests {
         assert_eq!(
             path_label(Path::new("/home/jane/jcli/config.toml"), None),
             "/home/jane/jcli/config.toml"
+        );
+        assert_eq!(
+            path_label(Path::new("/xdg/jcli/config.toml"), Some(OsStr::new(""))),
+            "/xdg/jcli/config.toml"
         );
     }
 
