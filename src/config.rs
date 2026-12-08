@@ -215,13 +215,13 @@ impl Sources {
     pub fn load() -> Result<Self, ConfigError> {
         let dot_env = read_dot_env(Path::new(".env"))?;
         let home = env::var_os("HOME");
-        let user_file = match discover_config_path_with(
+        let user_file = match discover_config_path(
             env::var_os("XDG_CONFIG_HOME").as_deref(),
             home.as_deref(),
         ) {
             Some(path) => {
                 let label = path_label(&path, home.as_deref());
-                let values = read_config_file_at(&path, &label)?;
+                let values = read_config_file(&path, &label)?;
                 Some(UserFile { label, values })
             }
             None => None,
@@ -403,7 +403,7 @@ fn read_dot_env(path: &Path) -> Result<Option<BTreeMap<String, String>>, ConfigE
 /// missing file is normal and yields `None`; anything else wrong with a
 /// present file is an error that names the file by `label` and never
 /// echoes its contents.
-fn read_config_file_at(path: &Path, label: &str) -> Result<Option<FileValues>, ConfigError> {
+fn read_config_file(path: &Path, label: &str) -> Result<Option<FileValues>, ConfigError> {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -424,7 +424,7 @@ fn parse_config_file(contents: &str) -> Option<FileValues> {
 /// relative value would resolve against the current working directory and
 /// is therefore never used as a credential path. There is no system-wide
 /// fallback.
-fn discover_config_path_with(xdg: Option<&OsStr>, home: Option<&OsStr>) -> Option<PathBuf> {
+fn discover_config_path(xdg: Option<&OsStr>, home: Option<&OsStr>) -> Option<PathBuf> {
     if let Some(config_home) = xdg.filter(|value| !value.is_empty()) {
         let config_home = Path::new(config_home);
         if config_home.is_absolute() {
@@ -658,7 +658,7 @@ mod tests {
             &format!("base_url = \"https://x\"\nemail = 123\napi_token = \"{secret}\"\n"),
         );
 
-        let error = read_config_file_at(&path, USER_FILE_LABEL).unwrap_err();
+        let error = read_config_file(&path, USER_FILE_LABEL).unwrap_err();
 
         assert_eq!(error, ConfigError::Malformed(USER_FILE_LABEL.to_owned()));
         let message = error.to_string();
@@ -948,7 +948,7 @@ mod tests {
     #[test]
     fn an_absolute_xdg_config_home_wins() {
         assert_eq!(
-            discover_config_path_with(
+            discover_config_path(
                 Some(OsStr::new("/xdg/config")),
                 Some(OsStr::new("/home/jane")),
             ),
@@ -960,11 +960,11 @@ mod tests {
     fn an_unset_or_empty_xdg_config_home_uses_the_home_directory() {
         let expected = Some(PathBuf::from("/home/jane/.config/jcli/config.toml"));
         assert_eq!(
-            discover_config_path_with(None, Some(OsStr::new("/home/jane"))),
+            discover_config_path(None, Some(OsStr::new("/home/jane"))),
             expected
         );
         assert_eq!(
-            discover_config_path_with(Some(OsStr::new("")), Some(OsStr::new("/home/jane"))),
+            discover_config_path(Some(OsStr::new("")), Some(OsStr::new("/home/jane"))),
             expected
         );
     }
@@ -972,14 +972,14 @@ mod tests {
     #[test]
     fn a_relative_xdg_config_home_is_ignored_rather_than_resolved_against_cwd() {
         assert_eq!(
-            discover_config_path_with(
+            discover_config_path(
                 Some(OsStr::new("xdg/config")),
                 Some(OsStr::new("/home/jane"))
             ),
             Some(PathBuf::from("/home/jane/.config/jcli/config.toml"))
         );
         assert_eq!(
-            discover_config_path_with(Some(OsStr::new("./xdg/config")), None),
+            discover_config_path(Some(OsStr::new("./xdg/config")), None),
             None
         );
     }
@@ -987,14 +987,14 @@ mod tests {
     #[test]
     fn a_relative_home_directory_is_never_used() {
         assert_eq!(
-            discover_config_path_with(None, Some(OsStr::new("home/jane"))),
+            discover_config_path(None, Some(OsStr::new("home/jane"))),
             None
         );
     }
 
     #[test]
     fn without_any_usable_home_there_is_no_config_file() {
-        assert_eq!(discover_config_path_with(None, None), None);
+        assert_eq!(discover_config_path(None, None), None);
     }
 
     fn write_file(path: &Path, contents: &str) {
@@ -1006,7 +1006,7 @@ mod tests {
     fn a_missing_config_file_is_absent() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(
-            read_config_file_at(&dir.path().join("jcli/config.toml"), USER_FILE_LABEL).unwrap(),
+            read_config_file(&dir.path().join("jcli/config.toml"), USER_FILE_LABEL).unwrap(),
             None
         );
     }
@@ -1017,9 +1017,7 @@ mod tests {
         let path = dir.path().join("config.toml");
         write_file(&path, FULL_FILE);
 
-        let file = read_config_file_at(&path, USER_FILE_LABEL)
-            .unwrap()
-            .unwrap();
+        let file = read_config_file(&path, USER_FILE_LABEL).unwrap().unwrap();
         assert_eq!(file.email.as_deref(), Some("file@example.com"));
     }
 
@@ -1029,7 +1027,7 @@ mod tests {
         let path = dir.path().join("config-dir");
         fs::create_dir(&path).unwrap();
 
-        let error = read_config_file_at(&path, USER_FILE_LABEL).unwrap_err();
+        let error = read_config_file(&path, USER_FILE_LABEL).unwrap_err();
         assert_eq!(error, ConfigError::Unreadable(USER_FILE_LABEL.to_owned()));
         assert_eq!(
             error.to_string(),
@@ -1044,7 +1042,7 @@ mod tests {
         fs::write(&path, b"email = \"\xff\xfe\"\n").unwrap();
 
         assert_eq!(
-            read_config_file_at(&path, USER_FILE_LABEL).unwrap_err(),
+            read_config_file(&path, USER_FILE_LABEL).unwrap_err(),
             ConfigError::Malformed(USER_FILE_LABEL.to_owned())
         );
     }
@@ -1056,7 +1054,7 @@ mod tests {
         write_file(&path, "email = \n");
 
         assert_eq!(
-            read_config_file_at(&path, USER_FILE_LABEL).unwrap_err(),
+            read_config_file(&path, USER_FILE_LABEL).unwrap_err(),
             ConfigError::Malformed(USER_FILE_LABEL.to_owned())
         );
     }
@@ -1068,7 +1066,7 @@ mod tests {
         let path = dir.path().join("config.toml");
         write_file(&path, &format!("api_token = \"{secret}\"\nemail = ]\n"));
 
-        let message = read_config_file_at(&path, USER_FILE_LABEL)
+        let message = read_config_file(&path, USER_FILE_LABEL)
             .unwrap_err()
             .to_string();
         assert!(!message.contains(secret));
