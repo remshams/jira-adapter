@@ -61,7 +61,7 @@ fn validate_attachment_id(id: &str) -> Result<(), JiraClientError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::jira::client::MAX_ATTACHMENT_METADATA_BYTES;
+    use crate::jira::client::MAX_METADATA_RESPONSE_BYTES;
     use crate::jira::test_support::{
         AUTH_HEADER, assert_io_timeout, client, raw_server, short_timeout_client, stalled_server,
     };
@@ -146,7 +146,7 @@ mod tests {
         let mock = server.mock(|when, then| {
             when.method(GET).path("/rest/api/3/issue/ABC-123");
             then.status(200)
-                .body(vec![b' '; MAX_ATTACHMENT_METADATA_BYTES + 1]);
+                .body(vec![b' '; MAX_METADATA_RESPONSE_BYTES + 1]);
         });
 
         let error = client(&server)
