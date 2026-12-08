@@ -1,10 +1,289 @@
-# Architecture
+# jcli architecture
 
 jcli is a small Rust CLI that reads Jira Cloud for coding agents. It prints an
 issue as Markdown, searches issues with JQL, downloads an issue's attachments and
 lists the test runs Xray Cloud stores for a Test or Test Execution issue. It never
-changes data in Jira or Xray. The binary is built with the stable toolchain and
-blocking reqwest, without an async runtime ([ADR 0002](adr/0002-build-jcli-as-a-single-rust-binary.md)).
+changes data in Jira or Xray ([ADR 0005](adr/0005-read-only-get-only-http-layer.md)).
+The binary is built with the stable toolchain and blocking reqwest, without an
+async runtime ([ADR 0002](adr/0002-build-jcli-as-a-single-rust-binary.md)), and
+trusts its local input ([ADR 0003](adr/0003-keep-the-tool-small-and-trust-local-input.md)).
+
+## Domain language
+
+jcli uses Jira's and Xray's words, in code, docs and output.
+
+- **Issue**: a Jira issue, read with its summary, metadata, description, links
+  and, on request, comments.
+- **Issue key**: the canonical key of an issue, such as `ABC-123`. `IssueKey`
+  only exists in canonical form.
+- **Attachment**: a file attached to an issue, identified by its ID and shown
+  with Jira's filename.
+- **Attachment selection**: the `--name` globs and `--id` values that pick which
+  attachments `list` and `download` work on.
+- **JQL**: Jira's query language. `issue search` passes it to Jira unchanged.
+- **Issue link** and **remote link**: a link to another issue, with its relation
+  text, or to a URL outside Jira, such as a pull request.
+- **Comment**: a comment on an issue, with its author, created timestamp and body.
+- **Test** and **Test Execution**: the Xray issue kinds `xray test-runs` accepts.
+  A Sub Test Execution counts as a Test Execution.
+- **Test run**: one run of a Test inside a Test Execution, with its status and
+  timing.
+
+## Context
+
+```mermaid
+---
+title: jcli and its surroundings
+---
+flowchart TD
+    agent(["Coding agent<br>Runs jcli for the user"]):::person
+    jcli["jcli<br>Reads Jira issues and Xray test runs"]:::system
+    config[("Configuration<br>environment, .env, config.toml")]:::store
+    jira["Jira Cloud<br>REST API v3, GET only"]:::external
+    xray["Xray Cloud<br>API v2, auth and GraphQL"]:::external
+    files[("Attachment directory<br>local files")]:::store
+    stderr["stderr<br>one error line, exit 1 to 4"]:::error
+    agent -->|runs commands, reads Markdown or JSON| jcli
+    jcli -->|reads settings| config
+    jcli -->|reads issues, searches, downloads attachments| jira
+    jcli -->|reads test runs| xray
+    jcli -->|writes downloaded attachments| files
+    jcli --x|reports failures| stderr
+```
+
+The agent runs one command per call and reads its stdout. Jira and Xray own the
+data; jcli sends no request that changes it.
+
+## Modules and dependencies
+
+Arrows show the dependencies modules may have. The first diagram groups the
+modules that render Jira data, the second shows them one by one.
+
+```mermaid
+---
+title: Modules of the jcli binary
+---
+flowchart TD
+    main["main<br>src/main.rs<br>clap command tree and dispatch"]:::module
+    commands["commands<br>src/commands.rs<br>Runs one command, sets the exit code"]:::module
+    render["Jira rendering<br>adf, issue_search, attachment modules"]:::group
+    jira["Jira client<br>src/jira/: requests and response models"]:::group
+    xrayClient["xray::client<br>src/xray/client.rs<br>Token exchange and getTestRuns paging"]:::module
+    testRuns["xray::test_runs<br>src/xray/test_runs.rs<br>Issue kinds, sort and JSON output"]:::module
+    shared["Shared<br>config, issue_key, output"]:::group
+    main --> commands & testRuns & render
+    commands --> render & jira & xrayClient & testRuns & shared
+    render --> jira & shared
+    jira --> shared
+    xrayClient --> testRuns & shared
+    testRuns --> shared
+```
+
+```mermaid
+---
+title: Jira rendering and Jira client modules
+---
+flowchart TD
+    adf["adf<br>src/adf/<br>Renders the issue page and ADF as Markdown"]:::module
+    issueSearch["issue_search<br>src/issue_search.rs<br>Search JSON output"]:::module
+    attachmentList["attachment_list<br>src/attachment_list.rs<br>Attachment list JSON output"]:::module
+    selection["attachment_selection<br>src/attachment_selection.rs<br>Picks attachments by --name and --id"]:::module
+    attachments["attachments<br>src/attachments.rs<br>Plans, streams and writes downloads"]:::module
+    client["jira::client<br>src/jira/client.rs<br>GET-only HTTP client and page loops"]:::module
+    issue["jira::issue<br>src/jira/issue.rs<br>Issue and issue reference models"]:::module
+    link["jira::link<br>src/jira/link.rs<br>Issue link and remote link models"]:::module
+    comment["jira::comment<br>src/jira/comment.rs<br>Comment models"]:::module
+    attachment["jira::attachment<br>src/jira/attachment.rs<br>Attachment metadata model"]:::module
+    search["jira::search<br>src/jira/search.rs<br>Search page models"]:::module
+    shared["Shared<br>config, issue_key, output"]:::group
+    adf --> issue & link & comment
+    issueSearch --> search & shared
+    attachmentList --> attachment & shared
+    selection --> attachment
+    attachments --> client & attachment & shared
+    client --> issue & link & comment & attachment & search & shared
+    issue --> attachment & link
+    comment --> issue
+```
+
+- `main` declares the commands with clap's derive API. It uses
+  `attachment_selection` and the sort options of `xray::test_runs` as clap value
+  types, and hands each command to `commands`.
+- `commands` holds one `pub(crate)` function per command plus exit handling. It
+  is the only module that wires the others together.
+- `issue_key` holds `IssueKey`. Its parse error never echoes the input.
+- `config` resolves `Config` for Jira and `XrayConfig` for Xray from the process
+  environment, the `.env` in the working directory and the per-user
+  `config.toml`. It owns `SanitizedUrl`, which the `Debug` output of `Config`,
+  `XrayConfig` and `XrayClient` uses.
+- `output` holds the shared output rules: escaped pretty JSON and single-line,
+  control-free terminal fields.
+- `jira::client` is the GET-only HTTP client with status mapping, body limits,
+  JQL error redaction and the search and comment page loops
+  ([ADR 0005](adr/0005-read-only-get-only-http-layer.md)).
+- `jira::issue`, `jira::attachment`, `jira::link`, `jira::comment` and
+  `jira::search` are serde models that deserialize only the fields jcli
+  requests. Jira's names such as `issuetype` and `isLast` stop at their serde
+  attributes, and `nextPageToken` never leaves the client. `jira::search` also
+  holds `SearchResults`, the issues of all fetched pages with the last page's
+  `isLast`. `jira::issue` also holds `IssueReference`, the numeric ID and issue
+  type name that `xray test-runs` needs. `jira::link` turns each Jira link into
+  an `IssueLink` (relation text, key, summary and status of a linked issue) or a
+  `RemoteLink` (title and URL); Jira's link shapes, such as `outwardIssue` and
+  `object`, stay private to that file. `jira::comment` holds `Comment` (author
+  display name, created timestamp and ADF body) and `Comments`, the comments of
+  all fetched pages with the last page's `total`; Jira's comment author object
+  stays private to that file.
+- `xray::client` exchanges the API key for a bearer token and runs the
+  `getTestRuns` GraphQL query with the filter for the issue kind, page by page,
+  and merges the pages into one. `xray::test_runs` holds `XrayIssueKind`, the
+  response models, the sort and the `TestRunsOutput` JSON contract.
+- `adf` translates Jira's Atlassian Document Format (ADF) into Markdown and
+  renders the issue page for `issue read`
+  ([ADR 0008](adr/0008-hand-rolled-adf-to-markdown-renderer.md)).
+- `issue_search` maps the collected search results to the `IssueSearchOutput`
+  JSON contract.
+- `attachment_list` maps attachment metadata to the `AttachmentListOutput` JSON
+  contract.
+- `attachment_selection` holds `AttachmentSelection`, the `--name` globs and
+  `--id` values, and picks the attachments `list` and `download` work on.
+- `attachments` plans and checks attachment downloads, builds safe file names,
+  and streams and writes each file
+  ([ADR 0009](adr/0009-attachment-downloads.md)).
+
+There is no separate domain model between the Jira response and the output. The
+serde models in `src/jira/` and `src/xray/` hold only the requested fields, and
+`adf`, `issue_search`, `attachment_list` and `xray::test_runs` turn them straight
+into the output. That is the only place where Jira's and Xray's field names
+appear outside the serde attributes. There are two exceptions. In
+`xray test-runs`, `XrayIssueKind` turns the type name from `IssueReference` into
+`Test` or `TestExecution`, which picks the Xray filter. In `issue read`,
+`jira::link` turns each Jira link into an `IssueLink` or `RemoteLink` while it
+deserializes, so `adf` never sees the link direction, and `jira::comment` keeps
+only the author's display name of each comment.
+
+`config`, `issue_key` and `output` import no other jcli module. The Jira and Xray
+clients do not know about each other; only `commands` combines them. All modules
+are private to the binary crate, and nothing checks these rules beyond Rust's
+module privacy ([ADR 0004](adr/0004-quality-gates.md)).
+
+## Runtime flow
+
+`main` parses the arguments with clap. Clap rejects unknown commands, missing
+required flags, out-of-range values such as `--limit 0` and invalid `--name`
+globs before jcli reads any configuration, and exits with code 2. Each function
+in `commands` then runs the same steps in order:
+
+1. Parse the issue key, if the command takes one. A malformed key exits 1 before
+   jcli loads configuration.
+2. Load the configuration. `xray test-runs` also loads the Xray configuration
+   before it sends any request, so a missing Xray setting fails without network
+   traffic.
+3. Build the client and send the requests.
+4. Render the complete result and write it to stdout in one call, then exit 0.
+
+Every command function ends the process itself and returns `!`. A failure at any
+step prints `error: <message>` on stderr and exits with the step's code. stdout
+stays empty on failure.
+
+```mermaid
+---
+title: Reading an issue with its comments
+---
+sequenceDiagram
+    actor Agent as Coding agent
+    participant Main as main
+    participant Commands as commands
+    participant Shared as issue_key and config
+    participant Client as jira::client
+    participant Jira as Jira Cloud
+    participant Adf as adf
+    Agent->>Main: issue read ABC-123 --comments
+    Main->>Commands: issue read
+    Commands->>Shared: parse the key, load settings
+    Shared-->>Commands: IssueKey and Config
+    Commands->>Client: issue, remote links, comments
+    Client->>Jira: GET issue, GET remotelink
+    loop up to 1000 comments
+        Client->>Jira: GET comment page
+    end
+    Jira--xClient: 404 or another failure ends the command with exit 3
+    Client-->>Commands: Issue, links and Comments
+    Commands->>Adf: render the issue page
+    Adf-->>Commands: Markdown
+    Commands-->>Agent: Markdown on stdout, exit 0
+```
+
+`issue read` sends the issue request first and the remote link request second.
+With `--comments` it then sends the comment requests. If any of them fails, the
+command exits 3 and prints nothing on stdout
+([ADR 0013](adr/0013-issue-read-links-and-comments.md)).
+
+```mermaid
+---
+title: Listing the test runs of an Xray issue
+---
+sequenceDiagram
+    actor Agent as Coding agent
+    participant Commands as main and commands
+    participant Client as jira::client
+    participant Jira as Jira Cloud
+    participant XrayClient as xray::client
+    participant Xray as Xray Cloud
+    participant TestRuns as xray::test_runs
+    Agent->>Commands: xray test-runs ABC-7 --json
+    Commands->>Client: issue reference
+    Client->>Jira: GET issue?fields=issuetype
+    Jira-->>Client: numeric ID and issue type
+    Client-->>Commands: IssueReference
+    Commands->>TestRuns: XrayIssueKind from the type name
+    TestRuns--xCommands: not a Test or Test Execution, exit 3
+    Commands->>XrayClient: runs for the kind and ID
+    XrayClient->>Xray: POST authenticate
+    loop pages of up to 100 runs
+        XrayClient->>Xray: POST graphql getTestRuns
+    end
+    XrayClient-->>Commands: merged pages
+    Commands->>TestRuns: sort and build TestRunsOutput
+    Commands-->>Agent: JSON on stdout, exit 0
+```
+
+`xray test-runs` resolves the issue key to Jira's numeric issue ID and issue type
+with one Jira request. A `Test`, `Test Execution` or `Sub Test Execution` issue
+goes on to Xray with the matching filter. Any other or missing type exits 3 before
+jcli sends an Xray request ([ADR 0011](adr/0011-xray-issue-kinds.md)).
+
+```mermaid
+---
+title: Downloading selected attachments
+---
+sequenceDiagram
+    actor Agent as Coding agent
+    participant Commands as main and commands
+    participant Selection as attachment_selection
+    participant Attachments as attachments
+    participant Client as jira::client
+    participant Jira as Jira Cloud
+    Agent->>Commands: issue attachments download ABC-1 --name '*.png'
+    Commands->>Client: attachment metadata
+    Client->>Jira: GET issue?fields=attachment
+    Jira-->>Client: attachments
+    Client-->>Commands: attachment metadata
+    Commands->>Selection: select by --name and --id
+    Selection-->>Commands: selected attachments
+    Commands->>Attachments: plan and download
+    Attachments--xCommands: invalid plan, nothing downloaded, exit 3
+    loop each selected attachment
+        Attachments->>Client: stream content
+        Client->>Jira: GET attachment content, redirect=false
+        Jira-->>Attachments: bytes into a temporary file
+    end
+    Attachments-->>Commands: file names
+    Commands-->>Agent: Markdown list on stdout, exit 0
+```
+
+`issue attachments download` checks for Unix before it loads the configuration and
+exits 4 on other platforms. `issue attachments list` runs on every platform.
 
 ## Commands
 
@@ -21,43 +300,7 @@ blocking reqwest, without an async runtime ([ADR 0002](adr/0002-build-jcli-as-a-
 uppercase ASCII letters or digits that starts with a letter, a hyphen, and a
 positive number without leading zeros. URLs and bare numbers are rejected.
 
-## Runtime flow
-
-```mermaid
-flowchart TD
-    Main[src/main.rs: clap parsing] --> Command[src/commands.rs: application service per command]
-    Command --> Key[src/issue_key.rs: parse the issue key]
-    Key --> Config[src/config.rs: environment, .env, config.toml]
-    Config --> Jira[src/jira/client.rs: GET-only Jira client]
-    Config --> Xray[src/xray/client.rs: Xray client]
-    Jira --> JiraApi[Jira Cloud REST API v3]
-    Xray --> XrayApi[Xray Cloud API v2]
-    Jira --> Render[adf, issue_search, attachment_list, attachments]
-    Xray --> TestRuns[xray/test_runs.rs: sort and JSON output]
-    Render --> Stdout[stdout: Markdown or JSON, exit 0]
-    TestRuns --> Stdout
-    Command -->|any failure| Stderr[stderr: one error line, exit 1 to 4]
-```
-
-`src/main.rs` declares the commands with clap's derive API and hands each one to a
-function in `src/commands.rs`. Clap rejects unknown commands, missing required
-flags, out-of-range values such as `--limit 0` and invalid `--name` globs before
-jcli reads any configuration, and exits with code 2.
-
-Each `pub(crate)` function in `src/commands.rs` is the application service for one
-command. It runs the same steps in order:
-
-1. Parse the issue key, if the command takes one. A malformed key exits 1 before
-   jcli loads configuration.
-2. Load the configuration. `xray test-runs` also loads the Xray configuration
-   before it sends any request, so a missing Xray setting fails without network
-   traffic.
-3. Build the client and send the requests.
-4. Render the complete result and write it to stdout in one call, then exit 0.
-
-Every application service ends the process itself and returns `!`. A failure at any step
-prints `error: <message>` on stderr and exits with the step's code. stdout stays
-empty on failure.
+## Exit codes
 
 | Exit code | Cause |
 | --- | --- |
@@ -66,130 +309,6 @@ empty on failure.
 | 2 | Configuration error, or a usage error reported by clap |
 | 3 | Jira or Xray request failure, a Jira response jcli refuses to use, or an issue that is not an Xray Test or Test Execution |
 | 4 | Filesystem failure, unsupported platform for attachments, or a failed stdout write |
-
-`xray test-runs` resolves the issue key to Jira's numeric issue ID and issue type
-with one Jira request. A `Test`, `Test Execution` or `Sub Test Execution` issue
-goes on to Xray with the matching filter. Any other or missing type exits 3 before
-jcli sends an Xray request ([ADR 0011](adr/0011-xray-issue-kinds.md)).
-`issue read` sends the issue request first and the remote link request second.
-With `--comments` it then sends the comment requests. If any of them fails, the
-command exits 3 and prints nothing on stdout
-([ADR 0013](adr/0013-issue-read-links-and-comments.md)).
-`issue attachments download` checks for Unix before it loads the configuration and
-exits 4 on other platforms. `issue attachments list` runs on every platform.
-
-## Modules and dependencies
-
-jcli has one bounded context: reading Jira issues and their Xray test runs for an
-agent. The ubiquitous language uses Jira's terms: `issue`, `issue key`,
-`attachment`, `JQL` and `test run`, plus Xray's issue kinds `Test` and
-`Test Execution`.
-
-- `src/main.rs`: the clap command tree and dispatch.
-- `src/commands.rs`: the application services, one function per command, plus
-  exit handling. It wires all other modules together.
-- `src/issue_key.rs`: `IssueKey`, a value object that only exists in canonical
-  form. Its parse error never echoes the input.
-- `src/config.rs`: `Config` for Jira and `XrayConfig` for Xray, resolved from the
-  process environment, the `.env` in the working directory and the per-user
-  `config.toml`. It owns `SanitizedUrl`, which the `Debug` output of `Config`,
-  `XrayConfig` and `XrayClient` uses.
-- `src/jira/`: the Jira side of the anti-corruption layer. `client.rs` is the
-  GET-only HTTP client with status mapping, body limits, JQL error redaction and
-  the search and comment page loops. `issue.rs`, `attachment.rs`, `link.rs`,
-  `comment.rs` and `search.rs` are serde models that deserialize only the fields
-  jcli requests. Jira's names such as `issuetype` and `isLast` stop at their
-  serde attributes, and `nextPageToken` never leaves the client. `search.rs`
-  also holds `SearchResults`, the issues of all fetched pages with the last
-  page's `isLast`. `issue.rs` also holds `IssueReference`, the value object with
-  the numeric ID and issue type name that `xray test-runs` needs. `link.rs`
-  holds the value objects `IssueLink` (relation text, key, summary and status of
-  a linked issue) and `RemoteLink` (title and URL). Jira's link shapes, such as
-  `outwardIssue` and `object`, stay private to that file. `comment.rs` holds the
-  value object `Comment` (author display name, created timestamp and ADF body)
-  and `Comments`, the comments of all fetched pages with the last page's
-  `total`. Jira's comment author object stays private to that file.
-- `src/xray/`: the Xray side. `client.rs` exchanges the API key for a bearer token
-  and runs the `getTestRuns` GraphQL query with the filter for the issue kind,
-  page by page, and merges the pages into one. `test_runs.rs` holds
-  `XrayIssueKind`, the response models, the sort and the `TestRunsOutput` JSON
-  contract.
-- `src/adf/`: translates Jira's Atlassian Document Format (ADF) into Markdown and
-  renders the issue page for `issue read`
-  ([ADR 0008](adr/0008-hand-rolled-adf-to-markdown-renderer.md)).
-- `src/issue_search.rs`: maps the collected search results to the
-  `IssueSearchOutput` JSON contract.
-- `src/attachment_list.rs`: maps attachment metadata to the
-  `AttachmentListOutput` JSON contract.
-- `src/attachment_selection.rs`: `AttachmentSelection`, a value object holding
-  the `--name` globs and `--id` values. Its `select` method is the domain logic
-  that picks the attachments `list` and `download` work on.
-- `src/attachments.rs`: plans and checks attachment downloads, builds safe file
-  names, and streams and writes each file
-  ([ADR 0009](adr/0009-attachment-downloads.md)).
-- `src/output.rs`: shared output rules: escaped pretty JSON and single-line,
-  control-free terminal fields.
-
-There is no separate domain model between the Jira response and the output. The
-serde models in `src/jira/` and `src/xray/` hold only the requested fields, and
-`adf`, `issue_search`, `attachment_list` and `xray::test_runs` turn them straight into the output
-contract. That translation is where Jira and Xray shapes end. There are two
-exceptions. In `xray test-runs`, `XrayIssueKind` turns the type name from
-`IssueReference` into `Test` or `TestExecution`, which picks the Xray filter. In
-`issue read`, `jira::link` maps each Jira link to `IssueLink` or `RemoteLink`
-during deserialization, so `adf` never sees the link direction, and
-`jira::comment` keeps only the author's display name of each comment.
-
-Arrows show the imports that exist between modules.
-
-```mermaid
-flowchart TD
-    Main[main] --> Commands[commands]
-    Main --> TestRuns[xray::test_runs]
-    Main --> AttachmentSelection[attachment_selection]
-    Commands --> IssueKey[issue_key]
-    Commands --> Config[config]
-    Commands --> JiraClient[jira::client]
-    Commands --> XrayClient[xray::client]
-    Commands --> Adf[adf]
-    Commands --> Attachments[attachments]
-    Commands --> AttachmentList[attachment_list]
-    Commands --> AttachmentSelection
-    Commands --> IssueSearch[issue_search]
-    Commands --> TestRuns
-    Commands --> Output[output]
-    Adf --> JiraModels[jira::issue]
-    Adf --> JiraLink[jira::link]
-    Adf --> JiraComment[jira::comment]
-    Attachments --> JiraClient
-    Attachments --> JiraAttachment[jira::attachment]
-    Attachments --> IssueKey
-    IssueSearch --> JiraSearch[jira::search]
-    AttachmentList --> JiraAttachment
-    AttachmentSelection --> JiraAttachment
-    AttachmentList --> IssueKey
-    AttachmentList --> Output
-    IssueSearch --> Output
-    JiraClient --> Config
-    JiraClient --> IssueKey
-    JiraClient --> JiraModels
-    JiraModels --> JiraAttachment
-    JiraModels --> JiraLink
-    JiraClient --> JiraLink
-    JiraClient --> JiraComment
-    JiraComment --> JiraModels
-    JiraClient --> JiraAttachment
-    JiraClient --> JiraSearch
-    JiraClient --> Output
-    XrayClient --> Config
-    XrayClient --> TestRuns
-    TestRuns --> Output
-```
-
-`config`, `issue_key` and `output` import no other jcli module. The Jira and Xray
-clients do not know about each other; only `commands` combines them. All modules
-are private to the binary crate, and Rust's module privacy is the only boundary
-check ([ADR 0004](adr/0004-quality-gates.md)).
 
 ## Configuration
 
@@ -517,4 +636,7 @@ The gates ([ADR 0004](adr/0004-quality-gates.md)):
 CI runs the gates in jobs; `fmt` and `clippy` share the Lint job. The `ci-success`
 job fails if any job failed or was cancelled, and a ruleset on `main` requires it.
 
-The [ADR index](adr/README.md) records the decisions behind these rules.
+## Decisions
+
+The [ADR index](adr/README.md) lists the decisions behind this design and
+explains when to add or supersede a record.
