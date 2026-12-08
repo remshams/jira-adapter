@@ -137,9 +137,9 @@ impl Config {
 /// Everything the Xray Cloud client needs: the Xray base URL plus the API
 /// key credentials used to mint a short-lived bearer token.
 ///
-/// Loading is optional by design: Jira-only commands never call
-/// [`XrayConfig::load`], so Xray settings are only required when an Xray
-/// command runs.
+/// Resolving it is optional by design: Jira-only commands never call
+/// [`XrayConfig::from_sources`], so Xray settings are only required when an
+/// Xray command runs.
 ///
 /// The manual `Debug` implementation prints a sanitized base URL only; the
 /// client ID and secret never reach debug output.
@@ -158,12 +158,6 @@ impl fmt::Debug for XrayConfig {
 }
 
 impl XrayConfig {
-    /// Loads the Xray settings with the same sources and precedence as
-    /// [`Config::load`].
-    pub fn load() -> Result<Self, ConfigError> {
-        Self::from_sources(&Sources::load()?)
-    }
-
     pub fn from_sources(sources: &Sources) -> Result<Self, ConfigError> {
         let base_url = sources.resolved(XRAY_BASE_URL_VAR)?;
         Ok(XrayConfig {
@@ -267,7 +261,8 @@ impl Sources {
         match source {
             Source::Environment => "environment",
             Source::DotEnv => DOT_ENV_LABEL,
-            Source::UserFile => self.user_file_label().unwrap_or("user configuration file"),
+            // A setting comes from the user file only when there is one.
+            Source::UserFile => self.user_file_label().unwrap_or_default(),
         }
     }
 
