@@ -35,7 +35,7 @@ was first built; their Date is the date they were recorded.
 | --- | --- | --- |
 | [0001](0001-record-architecture-decisions.md) | Record architecture decisions | Accepted |
 | [0002](0002-build-jcli-as-a-single-rust-binary.md) | Build jcli as a single Rust binary | Accepted |
-| [0003](0003-keep-the-tool-small-and-trust-local-input.md) | Keep the tool small and trust local input | Accepted |
+| [0003](0003-keep-the-tool-small-and-trust-local-input.md) | Keep the tool small and trust local input | Partially superseded by [ADR 0015](0015-configuration-diagnosis.md) |
 | [0004](0004-quality-gates.md) | Gate changes with Rust tooling, mutants and CRAP | Accepted |
 | [0005](0005-read-only-get-only-http-layer.md) | Read-only, GET-only Jira client | Accepted |
 | [0006](0006-configuration-sources-and-precedence.md) | Configuration sources and precedence | Accepted |

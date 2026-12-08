@@ -65,7 +65,10 @@ found.
 
 The report is written to stdout even when a check fails. This partially
 supersedes the clause of [ADR 0007](0007-output-for-agents.md) that keeps stdout
-empty on failure, for `jcli doctor` only.
+empty on failure, for `jcli doctor` only. Naming the file in configuration file
+errors partially supersedes the clause of
+[ADR 0003](0003-keep-the-tool-small-and-trust-local-input.md) that says those
+errors are generic and don't say whether `.env` or `config.toml` failed.
 
 ## Consequences
 

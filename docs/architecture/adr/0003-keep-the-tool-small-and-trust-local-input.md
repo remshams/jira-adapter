@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Partially superseded by [ADR 0015](0015-configuration-diagnosis.md); all other decisions remain accepted.
 
 ## Date
 
