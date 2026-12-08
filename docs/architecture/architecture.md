@@ -138,7 +138,8 @@ check that features don't import each other.
   ([ADR 0005](adr/0005-read-only-get-only-http-layer.md)). Features add their
   requests to `JiraClient` in their own `impl` blocks, built from these
   `pub(crate)` methods; the client's fields stay private, so a feature can only
-  send authenticated GETs. `account.rs` and `attachment.rs` hold `Account` and
+  send authenticated GETs. A feature that reads an error body itself uses the
+  error collection reader, which redacts credentials; reviews check that. `account.rs` and `attachment.rs` hold `Account` and
   `Attachment`, the models more than one feature reads: `whoami` and the
   issue's assignee and reporter, and the attachment commands and the attachment
   count in `issue read`.
