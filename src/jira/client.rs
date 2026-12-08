@@ -235,13 +235,12 @@ impl JiraClient {
     /// Reads Jira's error collection from an error `response` and joins its
     /// messages into one terminal-safe line, with the request credentials
     /// redacted. Returns `None` for a body that is too large, unreadable,
-    /// not an error collection, or without messages. Occurrences of the
-    /// credentials in field names and messages become `[REDACTED]`.
+    /// not an error collection, or without messages.
     pub(crate) fn error_messages(&self, response: Response) -> Option<String> {
-        let credentials = &self.credential_values();
         if content_length_exceeds(response.content_length(), MAX_ERROR_RESPONSE_BYTES) {
             return None;
         }
+        let credentials = &self.credential_values();
         let body = read_bounded_body(response, MAX_ERROR_RESPONSE_BYTES).ok()?;
         let collection: ErrorCollection = serde_json::from_slice(&body).ok()?;
         let field_messages =
