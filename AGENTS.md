@@ -45,9 +45,10 @@ Jira and Xray own the domain; jcli only reads it.
 - Give a closed set of known states its own type, such as `XrayIssueKind` or the
   test run sort options, instead of strings or booleans.
 - The serde response models, which hold only the requested fields, are the
-  model. Don't add entities, aggregates, repositories, domain events, a mapping
-  layer between the Jira or Xray response and the output, or other layers,
-  interfaces or folders just to match a pattern; keeping the project small wins.
+  model. Don't add entities, aggregates, repositories, domain events or a
+  mapping layer between the Jira or Xray response and the output, and don't add
+  a layer, interface or folder just to match a pattern; keeping the project
+  small wins.
 
 ## Development
 
