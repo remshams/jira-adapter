@@ -110,7 +110,7 @@ impl JiraClient {
     }
 
     #[cfg(test)]
-    fn with_timeouts(
+    pub(crate) fn with_timeouts(
         config: &Config,
         connect_timeout: Duration,
         request_timeout: Duration,
@@ -258,7 +258,7 @@ impl JiraClient {
     }
 
     /// Fetches one search page. A 400 response carries Jira's explanation of
-    /// the rejected query; see [`invalid_query_error`].
+    /// the rejected query; see [`JiraClient::error_messages`].
     fn search_page(
         &self,
         jql: &str,
@@ -277,7 +277,10 @@ impl JiraClient {
         drop(query);
         let response = self.authenticated_get(url)?;
         if response.status() == StatusCode::BAD_REQUEST {
-            return Err(invalid_query_error(response, &self.credential_values()));
+            return Err(self.error_messages(response).map_or(
+                JiraClientError::Api { status: 400 },
+                JiraClientError::InvalidJql,
+            ));
         }
         Self::bounded_metadata_json(response, "issue search")
     }
@@ -298,12 +301,7 @@ impl JiraClient {
         let mut url = self.endpoint_url(&["rest", "api", "3", "attachment", "content", id])?;
         url.query_pairs_mut().append_pair("redirect", "false");
 
-        let response = self
-            .attachment_http
-            .get(url)
-            .basic_auth(&self.email, Some(&self.api_token))
-            .send()
-            .map_err(|source| JiraClientError::AttachmentHttp { source })?;
+        let response = self.authenticated_attachment_get(url)?;
         let status = response.status();
         if status == StatusCode::OK {
             return Ok(response);
@@ -313,7 +311,7 @@ impl JiraClient {
         }))
     }
 
-    fn endpoint_url(&self, segments: &[&str]) -> Result<Url, JiraClientError> {
+    pub(crate) fn endpoint_url(&self, segments: &[&str]) -> Result<Url, JiraClientError> {
         let mut url = self.base_url.clone();
         url.set_query(None);
         url.set_fragment(None);
@@ -338,7 +336,7 @@ impl JiraClient {
         response.json().map_err(JiraClientError::http)
     }
 
-    fn get_bounded_metadata_json_url<T: DeserializeOwned>(
+    pub(crate) fn get_bounded_metadata_json_url<T: DeserializeOwned>(
         &self,
         url: Url,
         error_resource: &'static str,
@@ -347,7 +345,7 @@ impl JiraClient {
         Self::bounded_metadata_json(response, error_resource)
     }
 
-    fn bounded_metadata_json<T: DeserializeOwned>(
+    pub(crate) fn bounded_metadata_json<T: DeserializeOwned>(
         response: Response,
         error_resource: &'static str,
     ) -> Result<T, JiraClientError> {
@@ -373,6 +371,14 @@ impl JiraClient {
         }))
     }
 
+    /// Reads Jira's error collection from an error `response` and joins its
+    /// messages into one terminal-safe line, with the request credentials
+    /// redacted. Returns `None` for a body that is too large, unreadable,
+    /// not an error collection, or without messages.
+    pub(crate) fn error_messages(&self, response: Response) -> Option<String> {
+        error_collection_messages(response, &self.credential_values())
+    }
+
     /// The request credentials as they could appear in a reflected error
     /// body: the Basic authorization value, its base64 part, and the API
     /// token. The full header value comes first so it is redacted whole.
@@ -382,7 +388,21 @@ impl JiraClient {
         [format!("Basic {encoded}"), encoded, self.api_token.clone()]
     }
 
-    fn authenticated_get(&self, url: Url) -> Result<Response, JiraClientError> {
+    /// Sends an authenticated GET for attachment content. This client
+    /// follows no redirects, so the credentials never leave the configured
+    /// origin.
+    pub(crate) fn authenticated_attachment_get(
+        &self,
+        url: Url,
+    ) -> Result<Response, JiraClientError> {
+        self.attachment_http
+            .get(url)
+            .basic_auth(&self.email, Some(&self.api_token))
+            .send()
+            .map_err(|source| JiraClientError::AttachmentHttp { source })
+    }
+
+    pub(crate) fn authenticated_get(&self, url: Url) -> Result<Response, JiraClientError> {
         self.http
             .get(url)
             .basic_auth(&self.email, Some(&self.api_token))
@@ -401,7 +421,7 @@ fn validate_attachment_id(id: &str) -> Result<(), JiraClientError> {
 
 /// Maps the failure statuses shared by all Jira endpoints. `NotFound` names
 /// `resource`, and any other status becomes the error built by `other`.
-fn status_error(
+pub(crate) fn status_error(
     status: StatusCode,
     resource: &'static str,
     other: fn(u16) -> JiraClientError,
@@ -452,20 +472,9 @@ fn is_final_comment_page(page: &CommentPage, start_at: usize) -> bool {
     returned == 0 || page.total.is_none_or(|total| start_at + returned >= total)
 }
 
-/// Maps a 400 from the search endpoint. Jira explains a rejected JQL query
-/// in the error body; its messages are joined into one terminal-safe line
-/// so an agent can fix the query. Occurrences of `credentials` in field
-/// names and messages become `[REDACTED]`. A body that is too large,
-/// unreadable, not an error collection, or without messages falls back to
-/// the generic status error.
-fn invalid_query_error(response: Response, credentials: &[String]) -> JiraClientError {
-    query_error_messages(response, credentials).map_or(
-        JiraClientError::Api { status: 400 },
-        JiraClientError::InvalidJql,
-    )
-}
-
-fn query_error_messages(response: Response, credentials: &[String]) -> Option<String> {
+/// Joins the messages of Jira's error collection into one line. Occurrences
+/// of `credentials` in field names and messages become `[REDACTED]`.
+fn error_collection_messages(response: Response, credentials: &[String]) -> Option<String> {
     if content_length_exceeds(response.content_length(), MAX_ERROR_RESPONSE_BYTES) {
         return None;
     }
@@ -544,25 +553,15 @@ fn read_bounded_body(mut reader: impl Read, limit: usize) -> Result<Vec<u8>, Jir
 mod tests {
     use super::*;
     use crate::jira::link::IssueLink;
+    use crate::jira::test_support::{
+        AUTH_HEADER, assert_io_timeout, client, raw_server, short_timeout_client, stalled_server,
+    };
     use httpmock::Method::GET;
     use httpmock::MockServer;
     use std::io::Write;
-    use std::net::{SocketAddr, TcpListener, TcpStream};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::thread;
     use std::time::Instant;
-
-    // base64 of "jane@example.com:secret-token"
-    const AUTH_HEADER: &str = "Basic amFuZUBleGFtcGxlLmNvbTpzZWNyZXQtdG9rZW4=";
-
-    fn client(server: &MockServer) -> JiraClient {
-        JiraClient::new(&Config {
-            base_url: Url::parse(&server.base_url()).unwrap(),
-            email: "jane@example.com".to_string(),
-            api_token: "secret-token".to_string(),
-        })
-        .unwrap()
-    }
 
     #[test]
     fn metadata_limit_matches_the_response_contract() {
@@ -1483,46 +1482,6 @@ mod tests {
         assert!(!rendered.contains("content.example"));
         assert!(!rendered.contains("unsafe/id"));
         assert!(!rendered.contains('\u{1b}'));
-    }
-
-    /// Starts a raw TCP server for one connection. It reads the request and
-    /// hands the stream to `respond`. Callers that need to stall keep the
-    /// thread detached so the test finishes through the client timeout.
-    fn raw_server(respond: impl FnOnce(TcpStream) + Send + 'static) -> SocketAddr {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut request = [0u8; 4096];
-            let _ = stream.read(&mut request);
-            respond(stream);
-        });
-        addr
-    }
-
-    fn stalled_server() -> SocketAddr {
-        raw_server(|_stream| thread::sleep(Duration::from_secs(10)))
-    }
-
-    fn short_timeout_client(addr: SocketAddr, request_timeout: Duration) -> JiraClient {
-        JiraClient::with_timeouts(
-            &Config {
-                base_url: Url::parse(&format!("http://{addr}/")).unwrap(),
-                email: "jane@example.com".to_string(),
-                api_token: "secret-token".to_string(),
-            },
-            Duration::from_millis(50),
-            request_timeout,
-        )
-        .unwrap()
-    }
-
-    fn assert_io_timeout(error: &io::Error) {
-        let source = error
-            .get_ref()
-            .and_then(|inner| inner.downcast_ref::<reqwest::Error>())
-            .expect("the read error should wrap a reqwest error");
-        assert!(source.is_timeout(), "{source:?}");
     }
 
     #[test]
