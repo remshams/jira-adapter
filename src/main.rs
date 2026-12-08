@@ -60,8 +60,8 @@ enum IssueCommand {
         /// JQL query, passed to Jira unchanged. Use ORDER BY to sort.
         #[arg(long, value_name = "JQL", allow_hyphen_values = true)]
         jql: String,
-        /// Emit JSON output (required in this version)
-        #[arg(long, required = true)]
+        /// Accepted for compatibility; the output is always JSON
+        #[arg(long)]
         json: bool,
         /// Maximum number of issues to return (1-1000)
         #[arg(
@@ -80,8 +80,8 @@ enum AttachmentsCommand {
     List {
         /// Canonical issue key (e.g. ABC-123)
         issue: String,
-        /// Emit JSON output (required in this version)
-        #[arg(long, required = true)]
+        /// Accepted for compatibility; the output is always JSON
+        #[arg(long)]
         json: bool,
         #[command(flatten)]
         filters: AttachmentFilters,
@@ -126,8 +126,8 @@ enum XrayCommand {
     TestRuns {
         /// Canonical key of a Test or Test Execution issue (e.g. TEST-123)
         issue: String,
-        /// Emit JSON output (required in this version)
-        #[arg(long, required = true)]
+        /// Accepted for compatibility; the output is always JSON
+        #[arg(long)]
         json: bool,
         /// Xray run status to keep, e.g. PASSED or a custom status ID.
         /// Repeat for several values; omit to keep every status.
