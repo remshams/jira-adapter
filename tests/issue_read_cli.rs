@@ -16,9 +16,15 @@ fn run(server: &MockServer) -> Output {
 }
 
 fn run_with(server: &MockServer, flags: &[&str]) -> Output {
-    let args = [["issue", "read", "ABC-123"].as_slice(), flags].concat();
+    run_args(
+        server,
+        &[["issue", "read", "ABC-123"].as_slice(), flags].concat(),
+    )
+}
+
+fn run_args(server: &MockServer, args: &[&str]) -> Output {
     jcli(
-        &args,
+        args,
         &[
             ("JIRA_BASE_URL", server.base_url().as_str()),
             ("JIRA_EMAIL", "cli@example.com"),
@@ -425,16 +431,9 @@ fn get_and_view_read_the_issue() {
         serde_json::json!({"summary": "Fix the thing", "status": {"name": "Open"}}),
     );
     let remote_mock = remote_links_mock(&server, 200, "[]");
-    let env = [
-        ("JIRA_BASE_URL", server.base_url()),
-        ("JIRA_EMAIL", "cli@example.com".to_owned()),
-        ("JIRA_API_TOKEN", "cli-test-token".to_owned()),
-    ];
-    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
-
     let read = run(&server);
     for alias in ["get", "view"] {
-        let output = jcli(&["issue", alias, "ABC-123"], &env);
+        let output = run_args(&server, &["issue", alias, "ABC-123"]);
 
         assert_eq!(output.status.code(), Some(0), "{alias}");
         assert!(output.stderr.is_empty(), "{alias}");
