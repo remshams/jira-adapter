@@ -54,7 +54,7 @@ impl DoctorReport<'_> {
         ));
         match sources.user_file_label() {
             Some(label) => report.push_str(&file_line(label, sources.has_user_file())),
-            None => report.push_str("User configuration file: none (no usable home directory)\n"),
+            None => report.push_str("User configuration file: none (neither XDG_CONFIG_HOME nor HOME is an absolute path)\n"),
         }
         report.push('\n');
         for name in JIRA_VARS.iter().chain(&XRAY_VARS) {
