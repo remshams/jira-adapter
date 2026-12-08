@@ -416,3 +416,30 @@ fn jira_error_exits_three_without_stdout() {
         "error: Jira API error (HTTP 500)\n"
     );
 }
+
+#[test]
+fn get_and_view_read_the_issue() {
+    let server = MockServer::start();
+    let mock = issue_mock(
+        &server,
+        serde_json::json!({"summary": "Fix the thing", "status": {"name": "Open"}}),
+    );
+    let remote_mock = remote_links_mock(&server, 200, "[]");
+    let env = [
+        ("JIRA_BASE_URL", server.base_url()),
+        ("JIRA_EMAIL", "cli@example.com".to_owned()),
+        ("JIRA_API_TOKEN", "cli-test-token".to_owned()),
+    ];
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+
+    let read = run(&server);
+    for alias in ["get", "view"] {
+        let output = jcli(&["issue", alias, "ABC-123"], &env);
+
+        assert_eq!(output.status.code(), Some(0), "{alias}");
+        assert!(output.stderr.is_empty(), "{alias}");
+        assert_eq!(output.stdout, read.stdout, "{alias}");
+    }
+    mock.assert_calls(3);
+    remote_mock.assert_calls(3);
+}
