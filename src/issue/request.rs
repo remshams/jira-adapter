@@ -90,7 +90,7 @@ fn is_final_comment_page(page: &CommentPage, start_at: usize) -> bool {
 mod tests {
     use super::*;
     use crate::issue::link::IssueLink;
-    use crate::jira::client::MAX_ATTACHMENT_METADATA_BYTES;
+    use crate::jira::client::MAX_METADATA_RESPONSE_BYTES;
     use crate::jira::test_support::{AUTH_HEADER, client};
     use httpmock::Method::GET;
     use httpmock::MockServer;
@@ -251,7 +251,7 @@ mod tests {
             when.method(GET)
                 .path("/rest/api/3/issue/ABC-123/remotelink");
             then.status(200)
-                .body(vec![b' '; MAX_ATTACHMENT_METADATA_BYTES + 1]);
+                .body(vec![b' '; MAX_METADATA_RESPONSE_BYTES + 1]);
         });
 
         let error = remote_links(&server).unwrap_err();
@@ -525,7 +525,7 @@ mod tests {
         let mock = server.mock(|when, then| {
             when.method(GET).path("/rest/api/3/issue/ABC-123/comment");
             then.status(200)
-                .body(vec![b' '; MAX_ATTACHMENT_METADATA_BYTES + 1]);
+                .body(vec![b' '; MAX_METADATA_RESPONSE_BYTES + 1]);
         });
 
         let error = comments(&server).unwrap_err();
@@ -540,7 +540,7 @@ mod tests {
         let mock = server.mock(|when, then| {
             when.method(GET).path("/rest/api/3/issue/ABC-123");
             then.status(200)
-                .body(vec![b' '; MAX_ATTACHMENT_METADATA_BYTES + 1]);
+                .body(vec![b' '; MAX_METADATA_RESPONSE_BYTES + 1]);
         });
 
         let error = client(&server)

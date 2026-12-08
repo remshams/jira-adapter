@@ -79,7 +79,7 @@ fn is_final_page(page: &SearchPage) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::jira::client::{MAX_ATTACHMENT_METADATA_BYTES, MAX_ERROR_RESPONSE_BYTES};
+    use crate::jira::client::{MAX_ERROR_RESPONSE_BYTES, MAX_METADATA_RESPONSE_BYTES};
     use crate::jira::test_support::{AUTH_HEADER, client, raw_server, short_timeout_client};
     use httpmock::Method::GET;
     use httpmock::MockServer;
@@ -556,7 +556,7 @@ mod tests {
     #[test]
     fn search_success_responses_are_bounded() {
         let server = MockServer::start();
-        let mock = search_mock(&server, 200, " ".repeat(MAX_ATTACHMENT_METADATA_BYTES + 1));
+        let mock = search_mock(&server, 200, " ".repeat(MAX_METADATA_RESPONSE_BYTES + 1));
 
         let error = search(&server).unwrap_err();
 

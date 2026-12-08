@@ -16,7 +16,7 @@ use crate::jira::account::Account;
 use crate::output::terminal_field;
 
 const USER_AGENT: &str = concat!("jcli/", env!("CARGO_PKG_VERSION"));
-pub(crate) const MAX_ATTACHMENT_METADATA_BYTES: usize = 16 * 1024 * 1024;
+pub(crate) const MAX_METADATA_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 /// Jira error bodies are short JSON documents; anything larger is not one.
 pub(crate) const MAX_ERROR_RESPONSE_BYTES: usize = 64 * 1024;
 /// Stops a connection attempt to an unreachable Jira endpoint early.
@@ -179,11 +179,11 @@ impl JiraClient {
         error_resource: &'static str,
     ) -> Result<T, JiraClientError> {
         let response = Self::check_json_response(response, error_resource)?;
-        if content_length_exceeds(response.content_length(), MAX_ATTACHMENT_METADATA_BYTES) {
+        if content_length_exceeds(response.content_length(), MAX_METADATA_RESPONSE_BYTES) {
             return Err(JiraClientError::MetadataTooLarge);
         }
 
-        let body = read_bounded_body(response, MAX_ATTACHMENT_METADATA_BYTES)?;
+        let body = read_bounded_body(response, MAX_METADATA_RESPONSE_BYTES)?;
         serde_json::from_slice(&body).map_err(|source| JiraClientError::MetadataJson { source })
     }
 
@@ -351,7 +351,7 @@ mod tests {
 
     #[test]
     fn metadata_limit_matches_the_response_contract() {
-        assert_eq!(MAX_ATTACHMENT_METADATA_BYTES, 16_777_216);
+        assert_eq!(MAX_METADATA_RESPONSE_BYTES, 16_777_216);
     }
 
     #[test]
@@ -386,15 +386,15 @@ mod tests {
     #[test]
     fn metadata_reader_enforces_the_exact_boundary_without_truncation() {
         let exact = read_bounded_body(
-            std::io::Cursor::new(vec![b' '; MAX_ATTACHMENT_METADATA_BYTES]),
-            MAX_ATTACHMENT_METADATA_BYTES,
+            std::io::Cursor::new(vec![b' '; MAX_METADATA_RESPONSE_BYTES]),
+            MAX_METADATA_RESPONSE_BYTES,
         )
         .unwrap();
         assert_eq!(exact.len(), 16_777_216);
 
         let error = read_bounded_body(
-            std::io::Cursor::new(vec![b' '; MAX_ATTACHMENT_METADATA_BYTES + 1]),
-            MAX_ATTACHMENT_METADATA_BYTES,
+            std::io::Cursor::new(vec![b' '; MAX_METADATA_RESPONSE_BYTES + 1]),
+            MAX_METADATA_RESPONSE_BYTES,
         )
         .unwrap_err();
         assert!(matches!(error, JiraClientError::MetadataTooLarge));
