@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
-use crate::jira::search::SearchResults;
 use crate::output;
+use crate::search::model::SearchResults;
 
 /// Stable JSON output of `jcli issue search`. Issues keep Jira's order, so
 /// ordering is controlled through `ORDER BY` in the JQL. Timestamps are
@@ -70,7 +70,7 @@ impl IssueSearchOutput {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::jira::search::SearchPage;
+    use crate::search::model::SearchPage;
     use serde_json::json;
 
     /// Search results built from one Jira page in its JSON form.

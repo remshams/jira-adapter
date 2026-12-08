@@ -5,9 +5,9 @@ mod attachments;
 mod commands;
 mod config;
 mod issue_key;
-mod issue_search;
 mod jira;
 mod output;
+mod search;
 mod xray;
 
 use std::path::PathBuf;
