@@ -329,7 +329,7 @@ fn without_a_home_directory_the_user_file_is_not_checked() {
     let stdout = stdout(&output);
     assert!(
         stdout.contains(
-            "./.env: not found\nUser configuration file: none (no usable home directory)\n\n"
+            "./.env: not found\nUser configuration file: none (neither XDG_CONFIG_HOME nor HOME is an absolute path)\n\n"
         ),
         "stdout: {stdout}"
     );
