@@ -738,6 +738,7 @@ fn the_bare_form_needs_a_key_and_takes_no_subcommand_after_it() {
 
     for args in [
         &["issue", "attachments"][..],
+        &["issue", "attachments", "--json"][..],
         &["issue", "attachments", "ABC-123", "download"][..],
     ] {
         let output = run(&server, root.path(), args);
