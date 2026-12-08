@@ -56,7 +56,8 @@ The agent runs one command per call and reads its stdout.
 ## Modules and dependencies
 
 Arrows show the dependencies modules may have. The first diagram groups the
-modules that render Jira data, the second shows them one by one.
+modules that commands use for issues, search and attachments, the second shows
+them one by one with the Jira client modules.
 
 ```mermaid
 ---
@@ -65,7 +66,7 @@ title: Modules of the jcli binary
 flowchart TD
     main["main<br>src/main.rs<br>clap command tree and dispatch"]:::module
     commands["commands<br>src/commands.rs<br>Runs one command, sets the exit code"]:::module
-    render["Jira rendering<br>adf, issue_search, attachment modules"]:::group
+    render["Command modules<br>adf, issue_search, attachment modules"]:::group
     jira["Jira client<br>src/jira/: requests and response models"]:::group
     xrayClient["xray::client<br>src/xray/client.rs<br>Token exchange and getTestRuns paging"]:::module
     testRuns["xray::test_runs<br>src/xray/test_runs.rs<br>Issue kinds, sort and JSON output"]:::module
@@ -80,7 +81,7 @@ flowchart TD
 
 ```mermaid
 ---
-title: Jira rendering and Jira client modules
+title: Command modules and Jira client modules
 ---
 flowchart TD
     adf["adf<br>src/adf/<br>Renders the issue page and ADF as Markdown"]:::module
@@ -161,8 +162,8 @@ serde models in `src/jira/` and `src/xray/` hold only the requested fields, and
 into the output. There are two exceptions. In
 `xray test-runs`, `XrayIssueKind` turns the type name from `IssueReference` into
 `Test` or `TestExecution`, which picks the Xray filter. In `issue read`,
-`jira::link` turns each Jira link into an `IssueLink` or `RemoteLink` while it
-deserializes, so `adf` never sees the link direction, and `jira::comment` keeps
+`jira::link` resolves the link direction while it deserializes, so `adf` never
+sees it, and `jira::comment` keeps
 only the author's display name of each comment.
 
 `config`, `issue_key` and `output` import no other jcli module. The Jira and Xray
