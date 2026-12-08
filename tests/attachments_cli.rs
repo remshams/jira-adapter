@@ -657,7 +657,34 @@ fn list_reports_a_jira_failure_with_exit_3_and_empty_stdout() {
 }
 
 #[test]
-fn list_requires_json_and_the_bare_form_is_a_usage_error() {
+fn list_prints_json_without_the_json_flag() {
+    let server = MockServer::start();
+    let root = tempfile::tempdir().unwrap();
+    let metadata_mock = metadata(
+        &server,
+        serde_json::json!([attachment("10001", "log.txt", 7)]),
+    );
+
+    let with_flag = run(
+        &server,
+        root.path(),
+        &["issue", "attachments", "list", "ABC-123", "--json"],
+    );
+    let without_flag = run(
+        &server,
+        root.path(),
+        &["issue", "attachments", "list", "ABC-123"],
+    );
+
+    metadata_mock.assert_calls(2);
+    assert_eq!(without_flag.status.code(), Some(0));
+    assert!(without_flag.stderr.is_empty());
+    assert_eq!(with_flag.status.code(), Some(0));
+    assert_eq!(without_flag.stdout, with_flag.stdout);
+}
+
+#[test]
+fn the_bare_form_is_a_usage_error() {
     let server = MockServer::start();
     let root = tempfile::tempdir().unwrap();
     let metadata_mock = server.mock(|when, then| {
@@ -665,15 +692,10 @@ fn list_requires_json_and_the_bare_form_is_a_usage_error() {
         then.status(200);
     });
 
-    for args in [
-        &["issue", "attachments", "list", "ABC-123"][..],
-        &["issue", "attachments", "ABC-123"][..],
-    ] {
-        let output = run(&server, root.path(), args);
+    let output = run(&server, root.path(), &["issue", "attachments", "ABC-123"]);
 
-        assert_eq!(output.status.code(), Some(2), "{args:?}");
-        assert!(output.stdout.is_empty());
-    }
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
     metadata_mock.assert_calls(0);
 }
 
