@@ -56,8 +56,8 @@ The agent runs one command per call and reads its stdout.
 ## Modules and dependencies
 
 Arrows show the dependencies modules may have. The first diagram groups the
-modules that commands use for issues, search and attachments, the second shows
-them one by one with the Jira client modules.
+issue, search and attachment modules; the second shows them one by one beside
+the Jira client modules.
 
 ```mermaid
 ---
@@ -66,14 +66,14 @@ title: Modules of the jcli binary
 flowchart TD
     main["main<br>src/main.rs<br>clap command tree and dispatch"]:::module
     commands["commands<br>src/commands.rs<br>Runs one command, sets the exit code"]:::module
-    render["Command modules<br>adf, issue_search, attachment modules"]:::group
+    features["Issue, search and attachment modules<br>adf, issue_search, attachment modules"]:::group
     jira["Jira client<br>src/jira/: requests and response models"]:::group
     xrayClient["xray::client<br>src/xray/client.rs<br>Token exchange and getTestRuns paging"]:::module
     testRuns["xray::test_runs<br>src/xray/test_runs.rs<br>Issue kinds, sort and JSON output"]:::module
     shared["Shared<br>config, issue_key, output"]:::group
-    main --> commands & testRuns & render
-    commands --> render & jira & xrayClient & testRuns & shared
-    render --> jira & shared
+    main --> commands & testRuns & features
+    commands --> features & jira & xrayClient & testRuns & shared
+    features --> jira & shared
     jira --> shared
     xrayClient --> testRuns & shared
     testRuns --> shared
@@ -81,7 +81,7 @@ flowchart TD
 
 ```mermaid
 ---
-title: Command modules and Jira client modules
+title: Issue, search, attachment and Jira client modules
 ---
 flowchart TD
     adf["adf<br>src/adf/<br>Renders the issue page and ADF as Markdown"]:::module
@@ -158,13 +158,13 @@ flowchart TD
 
 There is no separate domain model between the Jira response and the output. The
 serde models in `src/jira/` and `src/xray/` hold only the requested fields, and
-`adf`, `issue_search`, `attachment_list` and `xray::test_runs` turn them straight
-into the output. There are two exceptions. In
-`xray test-runs`, `XrayIssueKind` turns the type name from `IssueReference` into
-`Test` or `TestExecution`, which picks the Xray filter. In `issue read`,
-`jira::link` resolves the link direction while it deserializes, so `adf` never
-sees it, and `jira::comment` keeps
-only the author's display name of each comment.
+`adf`, `issue_search`, `attachment_list` and `xray::test_runs` turn them
+straight into the output. There are two exceptions. In `xray test-runs`,
+`XrayIssueKind` turns the type name from `IssueReference` into `Test` or
+`TestExecution`, which picks the Xray filter. In `issue read`, `jira::link`
+resolves each link's direction while it deserializes, so `adf` never sees the
+direction, and `jira::comment` keeps only the author's display name of each
+comment.
 
 `config`, `issue_key` and `output` import no other jcli module. The Jira and Xray
 clients do not know about each other; only `commands` combines them. All modules
