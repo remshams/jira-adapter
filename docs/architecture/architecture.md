@@ -55,9 +55,10 @@ The agent runs one command per call and reads its stdout.
 
 ## Modules and dependencies
 
-Arrows show the dependencies modules may have. The first diagram groups the
-issue, search and attachment modules; the second shows them one by one beside
-the Jira client modules.
+The code is organized by feature
+([ADR 0014](adr/0014-organize-code-by-feature.md)). Each feature folder owns its
+Jira or Xray requests, its response models and its output. Arrows show the
+dependencies modules may have.
 
 ```mermaid
 ---
@@ -66,110 +67,101 @@ title: Modules of the jcli binary
 flowchart TD
     main["main<br>src/main.rs<br>clap command tree and dispatch"]:::module
     commands["commands<br>src/commands.rs<br>Runs one command, sets the exit code"]:::module
-    features["Issue, search and attachment modules<br>adf, issue_search, attachment modules"]:::group
-    jira["Jira client<br>src/jira/: requests and response models"]:::group
-    xrayClient["xray::client<br>src/xray/client.rs<br>Token exchange and getTestRuns paging"]:::module
-    testRuns["xray::test_runs<br>src/xray/test_runs.rs<br>Issue kinds, sort and JSON output"]:::module
+    issue["issue<br>src/issue/<br>Reads an issue with links and comments"]:::module
+    search["search<br>src/search/<br>Runs a JQL search page by page"]:::module
+    attachments["attachments<br>src/attachments/<br>Lists, selects and downloads attachments"]:::module
+    xray["xray<br>src/xray/<br>Lists the test runs of a Test or Test Execution"]:::module
+    jira["jira<br>src/jira/<br>GET-only Jira transport and shared models"]:::module
     shared["Shared<br>config, issue_key, output"]:::group
-    main --> commands & testRuns & features
-    commands --> features & jira & xrayClient & testRuns & shared
-    features --> jira & shared
+    main --> commands & attachments & xray
+    commands --> issue & search & attachments & xray & jira & shared
+    issue & search & attachments & xray --> jira & shared
     jira --> shared
-    xrayClient --> testRuns & shared
-    testRuns --> shared
 ```
 
-```mermaid
----
-title: Issue, search, attachment and Jira client modules
----
-flowchart TD
-    adf["adf<br>src/adf/<br>Renders the issue page and ADF as Markdown"]:::module
-    issueSearch["issue_search<br>src/issue_search.rs<br>Search JSON output"]:::module
-    attachmentList["attachment_list<br>src/attachment_list.rs<br>Attachment list JSON output"]:::module
-    selection["attachment_selection<br>src/attachment_selection.rs<br>Picks attachments by --name and --id"]:::module
-    attachments["attachments<br>src/attachments.rs<br>Plans, streams and writes downloads"]:::module
-    client["jira::client<br>src/jira/client.rs<br>GET-only HTTP client and page loops"]:::module
-    issue["jira::issue<br>src/jira/issue.rs<br>Issue and issue reference models"]:::module
-    link["jira::link<br>src/jira/link.rs<br>Issue link and remote link models"]:::module
-    comment["jira::comment<br>src/jira/comment.rs<br>Comment models"]:::module
-    attachment["jira::attachment<br>src/jira/attachment.rs<br>Attachment metadata model"]:::module
-    search["jira::search<br>src/jira/search.rs<br>Search page models"]:::module
-    shared["Shared<br>config, issue_key, output"]:::group
-    adf --> issue & link & comment
-    issueSearch --> search & shared
-    attachmentList --> attachment & shared
-    selection --> attachment
-    attachments --> client & attachment & shared
-    client --> issue & link & comment & attachment & search & shared
-    issue --> attachment & link
-    comment --> issue
-```
+Features depend on `jira` and the shared modules, never on each other. Only
+`main` and `commands` use more than one feature. `jira`, `config`, `issue_key`
+and `output` depend on no feature, and `config`, `issue_key` and `output` import
+no other jcli module.
 
-- [`main`](../../src/main.rs) declares the commands with clap's derive API. It uses
-  `attachment_selection` and the sort options of `xray::test_runs` as clap value
-  types, and hands each command to `commands`.
+Each feature's `mod.rs` keeps its files private and re-exports only what `main`
+and `commands` use. That module privacy is the only check: a `pub(crate)` item
+or `JiraClient` method of one feature is still visible to another, so reviews
+check that features don't import each other.
+
+### Features
+
+- [`issue`](../../src/issue/mod.rs) reads an issue for `issue read`.
+  `request.rs` adds the issue, remote link and comment requests to
+  `JiraClient`, with the comment paging. `model.rs`, `link.rs` and `comment.rs`
+  are the response models. `link.rs` turns each Jira link into an `IssueLink`
+  (relation text, key, summary and status of a linked issue) or a `RemoteLink`
+  (title and URL); Jira's link shapes, such as `outwardIssue` and `object`, stay
+  private to that file. `comment.rs` holds `Comment` (author display name,
+  created timestamp and ADF body) and `Comments`, the comments of all fetched
+  pages with the last page's `total`; Jira's comment author object stays private
+  to that file. `markdown.rs` translates Jira's Atlassian Document Format (ADF)
+  into Markdown and renders the issue page
+  ([ADR 0008](adr/0008-hand-rolled-adf-to-markdown-renderer.md)).
+- [`search`](../../src/search/mod.rs) runs `issue search`. `request.rs` adds the
+  JQL search request and its paging to `JiraClient`. `model.rs` holds the page
+  models and `SearchResults`, the issues of all fetched pages with the last
+  page's `isLast`; `nextPageToken` never leaves the request. `output.rs` maps
+  the results to the `IssueSearchOutput` JSON contract.
+- [`attachments`](../../src/attachments/mod.rs) runs `issue attachments list`
+  and `download`. `request.rs` adds the metadata and content requests to
+  `JiraClient`. `selection.rs` holds `AttachmentSelection`, the `--name` globs
+  and `--id` values, and picks the attachments both commands work on.
+  `list.rs` maps the metadata to the `AttachmentListOutput` JSON contract.
+  `download.rs` plans and checks downloads, builds safe file names, and streams
+  and writes each file ([ADR 0009](adr/0009-attachment-downloads.md)).
+- [`xray`](../../src/xray/mod.rs) runs `xray test-runs`. `issue_reference.rs`
+  adds the Jira request for `IssueReference`, the numeric ID and issue type name
+  Xray needs, to `JiraClient`. `client.rs` exchanges the API key for a bearer
+  token and runs the `getTestRuns` GraphQL query with the filter for the issue
+  kind, page by page, and merges the pages into one. `test_runs.rs` holds
+  `XrayIssueKind`, the response models, the sort and the `TestRunsOutput` JSON
+  contract.
+
+### Shared modules
+
+- [`main`](../../src/main.rs) declares the commands with clap's derive API. It
+  uses `AttachmentSelection` and the test run sort options as clap value types,
+  and hands each command to `commands`.
 - [`commands`](../../src/commands.rs) holds one `pub(crate)` function per
   command plus exit handling. It builds the clients and hands their results to
-  the modules that render them.
-- [`issue_key`](../../src/issue_key.rs) holds `IssueKey`. Its parse error never echoes the input.
-- [`config`](../../src/config.rs) resolves `Config` for Jira and `XrayConfig` for Xray from the process
-  environment, the `.env` in the working directory and the per-user
-  `config.toml`. It owns `SanitizedUrl`, which the `Debug` output of `Config`,
-  `XrayConfig` and `XrayClient` uses.
-- [`output`](../../src/output.rs) holds the shared output rules: escaped pretty JSON and single-line,
-  control-free terminal fields.
-- [`jira::client`](../../src/jira/client.rs) is the GET-only HTTP client with status mapping, body limits,
-  JQL error redaction and the search and comment page loops
-  ([ADR 0005](adr/0005-read-only-get-only-http-layer.md)).
-- [`jira::issue`](../../src/jira/issue.rs),
-  [`jira::attachment`](../../src/jira/attachment.rs),
-  [`jira::link`](../../src/jira/link.rs),
-  [`jira::comment`](../../src/jira/comment.rs) and
-  [`jira::search`](../../src/jira/search.rs) are serde models that deserialize only the fields jcli
-  requests. Jira's names such as `issuetype` and `isLast` stop at their serde
-  attributes, and `nextPageToken` never leaves the client. `jira::search` also
-  holds `SearchResults`, the issues of all fetched pages with the last page's
-  `isLast`. `jira::issue` also holds `IssueReference`, the numeric ID and issue
-  type name that `xray test-runs` needs. `jira::link` turns each Jira link into
-  an `IssueLink` (relation text, key, summary and status of a linked issue) or a
-  `RemoteLink` (title and URL); Jira's link shapes, such as `outwardIssue` and
-  `object`, stay private to that file. `jira::comment` holds `Comment` (author
-  display name, created timestamp and ADF body) and `Comments`, the comments of
-  all fetched pages with the last page's `total`; Jira's comment author object
-  stays private to that file.
-- [`xray::client`](../../src/xray/client.rs) exchanges the API key for a bearer token and runs the
-  `getTestRuns` GraphQL query with the filter for the issue kind, page by page,
-  and merges the pages into one.
-  [`xray::test_runs`](../../src/xray/test_runs.rs) holds `XrayIssueKind`, the
-  response models, the sort and the `TestRunsOutput` JSON contract.
-- [`adf`](../../src/adf/markdown.rs) translates Jira's Atlassian Document Format (ADF) into Markdown and
-  renders the issue page for `issue read`
-  ([ADR 0008](adr/0008-hand-rolled-adf-to-markdown-renderer.md)).
-- [`issue_search`](../../src/issue_search.rs) maps the collected search results to the `IssueSearchOutput`
-  JSON contract.
-- [`attachment_list`](../../src/attachment_list.rs) maps attachment metadata to the `AttachmentListOutput` JSON
-  contract.
-- [`attachment_selection`](../../src/attachment_selection.rs) holds `AttachmentSelection`, the `--name` globs and
-  `--id` values, and picks the attachments `list` and `download` work on.
-- [`attachments`](../../src/attachments.rs) plans and checks attachment downloads, builds safe file names,
-  and streams and writes each file
-  ([ADR 0009](adr/0009-attachment-downloads.md)).
+  the feature that renders them.
+- [`jira`](../../src/jira/mod.rs) is the Jira transport. `client.rs` holds the
+  GET-only `JiraClient` with its redirect policies and timeouts, endpoint URLs
+  built from the base URL, status mapping, body limits, the error collection
+  reader that redacts credentials, `JiraClientError` and `myself` for `whoami`
+  ([ADR 0005](adr/0005-read-only-get-only-http-layer.md)). Features add their
+  requests to `JiraClient` in their own `impl` blocks, built from these
+  `pub(crate)` methods; the client's fields stay private, so a feature can only
+  send authenticated GETs. `account.rs` and `attachment.rs` hold `Account` and
+  `Attachment`, the models more than one feature reads: `whoami` and the
+  issue's assignee and reporter, and the attachment commands and the attachment
+  count in `issue read`.
+- [`issue_key`](../../src/issue_key.rs) holds `IssueKey`. Its parse error never
+  echoes the input.
+- [`config`](../../src/config.rs) resolves `Config` for Jira and `XrayConfig`
+  for Xray from the process environment, the `.env` in the working directory
+  and the per-user `config.toml`. It owns `SanitizedUrl`, which the `Debug`
+  output of `Config`, `XrayConfig` and `XrayClient` uses.
+- [`output`](../../src/output.rs) holds the shared output rules: escaped pretty
+  JSON and single-line, control-free terminal fields.
+
+All response models deserialize only the fields jcli requests. Jira's names such
+as `issuetype` and `isLast` stop at their serde attributes.
 
 There is no separate domain model between the Jira response and the output. The
-serde models in `src/jira/` and `src/xray/` hold only the requested fields, and
-`adf`, `issue_search`, `attachment_list` and `xray::test_runs` turn them
-straight into the output. There are two exceptions. In `xray test-runs`,
+serde models hold only the requested fields, and each feature turns them
+straight into its output. There are two exceptions. In `xray test-runs`,
 `XrayIssueKind` turns the type name from `IssueReference` into `Test` or
-`TestExecution`, which picks the Xray filter. In `issue read`, `jira::link`
-resolves each link's direction while it deserializes, so `adf` never sees the
-direction, and `jira::comment` keeps only the author's display name of each
+`TestExecution`, which picks the Xray filter. In `issue read`, `issue::link`
+resolves each link's direction while it deserializes, so the renderer never sees
+the direction, and `issue::comment` keeps only the author's display name of each
 comment.
-
-`config`, `issue_key` and `output` import no other jcli module. The Jira and Xray
-clients do not know about each other; only `commands` combines them. All modules
-are private to the binary crate, and nothing checks these rules beyond Rust's
-module privacy ([ADR 0004](adr/0004-quality-gates.md)).
 
 ## Runtime flow
 
@@ -199,22 +191,23 @@ sequenceDiagram
     participant Main as main
     participant Commands as commands
     participant Shared as issue_key and config
-    participant Client as jira::client
+    participant Issue as issue
+    participant Transport as jira
     participant Jira as Jira Cloud
-    participant Adf as adf
     Agent->>Main: issue read ABC-123 --comments
     Main->>Commands: issue read
     Commands->>Shared: parse the key, load settings
     Shared-->>Commands: IssueKey and Config
-    Commands->>Client: issue, remote links, comments
-    Client->>Jira: GET issue, GET remotelink
+    Commands->>Issue: issue, remote links, comments
+    Issue->>Transport: authenticated GETs
+    Transport->>Jira: GET issue, GET remotelink
     loop up to 1000 comments
-        Client->>Jira: GET comment page
+        Transport->>Jira: GET comment page
     end
-    Jira--xClient: 404 or another failure ends the command with exit 3
-    Client-->>Commands: Issue, links and Comments
-    Commands->>Adf: render the issue page
-    Adf-->>Commands: Markdown
+    Jira--xTransport: 404 or another failure ends the command with exit 3
+    Issue-->>Commands: Issue, links and Comments
+    Commands->>Issue: render the issue page
+    Issue-->>Commands: Markdown
     Commands-->>Agent: Markdown on stdout, exit 0
 ```
 
@@ -230,25 +223,25 @@ title: Listing the test runs of an Xray issue
 sequenceDiagram
     actor Agent as Coding agent
     participant Commands as main and commands
-    participant Client as jira::client
+    participant XrayFeature as xray
+    participant Transport as jira
     participant Jira as Jira Cloud
-    participant XrayClient as xray::client
     participant Xray as Xray Cloud
-    participant TestRuns as xray::test_runs
     Agent->>Commands: xray test-runs ABC-7 --json
-    Commands->>Client: issue reference
-    Client->>Jira: GET issue?fields=issuetype
-    Jira-->>Client: numeric ID and issue type
-    Client-->>Commands: IssueReference
-    Commands->>TestRuns: XrayIssueKind from the type name
-    TestRuns--xCommands: not a Test or Test Execution, exit 3
-    Commands->>XrayClient: runs for the kind and ID
-    XrayClient->>Xray: POST authenticate
+    Commands->>XrayFeature: issue reference
+    XrayFeature->>Transport: authenticated GET
+    Transport->>Jira: GET issue?fields=issuetype
+    Jira-->>XrayFeature: numeric ID and issue type
+    XrayFeature-->>Commands: IssueReference
+    Commands->>XrayFeature: XrayIssueKind from the type name
+    XrayFeature--xCommands: not a Test or Test Execution, exit 3
+    Commands->>XrayFeature: runs for the kind and ID
+    XrayFeature->>Xray: POST authenticate
     loop pages of up to 100 runs
-        XrayClient->>Xray: POST graphql getTestRuns
+        XrayFeature->>Xray: POST graphql getTestRuns
     end
-    XrayClient-->>Commands: merged pages
-    Commands->>TestRuns: sort and build TestRunsOutput
+    XrayFeature-->>Commands: merged pages
+    Commands->>XrayFeature: sort and build TestRunsOutput
     Commands-->>Agent: JSON on stdout, exit 0
 ```
 
@@ -264,22 +257,21 @@ title: Downloading selected attachments
 sequenceDiagram
     actor Agent as Coding agent
     participant Commands as main and commands
-    participant Selection as attachment_selection
     participant Attachments as attachments
-    participant Client as jira::client
+    participant Transport as jira
     participant Jira as Jira Cloud
     Agent->>Commands: issue attachments download ABC-1 --name '*.png'
-    Commands->>Client: attachment metadata
-    Client->>Jira: GET issue?fields=attachment
-    Jira-->>Client: attachments
-    Client-->>Commands: attachment metadata
-    Commands->>Selection: select by --name and --id
-    Selection-->>Commands: selected attachments
+    Commands->>Attachments: attachment metadata
+    Attachments->>Transport: authenticated GET
+    Transport->>Jira: GET issue?fields=attachment
+    Jira-->>Attachments: attachments
+    Commands->>Attachments: select by --name and --id
+    Attachments-->>Commands: selected attachments
     Commands->>Attachments: plan and download
     Attachments--xCommands: invalid plan exits 3, file error exits 4
     loop each selected attachment
-        Attachments->>Client: stream content
-        Client->>Jira: GET attachment content, redirect=false
+        Attachments->>Transport: authenticated GET without redirects
+        Transport->>Jira: GET attachment content, redirect=false
         Jira-->>Attachments: bytes into a temporary file
     end
     Attachments-->>Commands: file names
