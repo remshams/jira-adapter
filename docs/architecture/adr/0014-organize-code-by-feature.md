@@ -42,16 +42,19 @@ policies and timeouts, endpoint URLs built from the base URL, status mapping,
 body limits, the error collection reader that redacts credentials, and
 `JiraClientError`. The error type stays shared, including the variants only one
 feature returns, such as `InvalidJql`, so commands map every Jira failure the
-same way. It also keeps the response models that more than one feature
-reads: `Account` (`whoami` and the issue's assignee and reporter) and
-`Attachment` (the attachment commands and the attachment count in `issue read`).
+same way. It also keeps two response models: `Account`, which the transport's
+`myself` returns and `issue` reads for the assignee and reporter, and
+`Attachment`, which the attachment commands and the attachment count in
+`issue read` both deserialize.
 `whoami` is a credentials check of the transport, so `myself` stays in the
 shared client instead of becoming a feature.
 
 Each feature adds its requests as methods of `JiraClient` in its own
-`impl JiraClient` block, built only from the transport's `pub(crate)` methods.
-The client's fields stay private to `jira::client`, so a feature cannot send a
-request other than an authenticated GET. A feature that reads an error body
+`impl JiraClient` block. It passes path segments and query pairs to the
+transport's `pub(crate)` GET methods, which build every URL below the
+configured base URL. The client's fields and its URL builder stay private to
+`jira::client`, so a feature cannot send a request other than an authenticated
+GET to the configured origin. A feature that reads an error body
 itself must use the transport's error collection reader, which redacts
 credentials; reviews check that, as they check the dependency rule below.
 
@@ -83,9 +86,10 @@ rule of ADR 0005 still holds through one type, and call sites stay
 `client.issue(&key)`. The cost is that a reader finds a client method in the
 feature folder, not in `src/jira/`.
 
-Two response models stay shared because two features deserialize them. Moving
-`Attachment` into `src/attachments/` would make `issue` depend on another
-feature, or change `issue read` to stop validating attachment entries.
+Two response models stay shared. `myself` in the transport returns `Account`,
+and shared code may not depend on a feature. Moving `Attachment` into
+`src/attachments/` would make `issue` depend on another feature, or change
+`issue read` to stop validating attachment entries.
 
 Rust offers no cheap way to forbid imports between sibling modules of one crate.
 Splitting the binary into crates per feature would, but it is not worth the
