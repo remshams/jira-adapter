@@ -140,7 +140,61 @@ impl JiraClient {
         self.get_json_url(url, "account")
     }
 
-    pub(crate) fn endpoint_url(&self, segments: &[&str]) -> Result<Url, JiraClientError> {
+    /// Sends an authenticated GET to `segments` below the configured base
+    /// URL, with `query` appended in order. Feature requests reach Jira only
+    /// through this method, [`Self::get_metadata_json`] and
+    /// [`Self::get_attachment`], so every request stays on the configured
+    /// origin.
+    pub(crate) fn get(
+        &self,
+        segments: &[&str],
+        query: &[(&str, &str)],
+    ) -> Result<Response, JiraClientError> {
+        let url = self.request_url(segments, query)?;
+        self.authenticated_get(url)
+    }
+
+    /// Like [`Self::get`], then checks the status and reads the JSON body
+    /// within the metadata response limit.
+    pub(crate) fn get_metadata_json<T: DeserializeOwned>(
+        &self,
+        segments: &[&str],
+        query: &[(&str, &str)],
+        error_resource: &'static str,
+    ) -> Result<T, JiraClientError> {
+        let response = self.get(segments, query)?;
+        Self::bounded_metadata_json(response, error_resource)
+    }
+
+    /// Sends an authenticated GET for attachment content. This client
+    /// follows no redirects, so the credentials never leave the configured
+    /// origin.
+    pub(crate) fn get_attachment(
+        &self,
+        segments: &[&str],
+        query: &[(&str, &str)],
+    ) -> Result<Response, JiraClientError> {
+        let url = self.request_url(segments, query)?;
+        self.attachment_http
+            .get(url)
+            .basic_auth(&self.email, Some(&self.api_token))
+            .send()
+            .map_err(|source| JiraClientError::AttachmentHttp { source })
+    }
+
+    fn request_url(
+        &self,
+        segments: &[&str],
+        query: &[(&str, &str)],
+    ) -> Result<Url, JiraClientError> {
+        let mut url = self.endpoint_url(segments)?;
+        if !query.is_empty() {
+            url.query_pairs_mut().extend_pairs(query);
+        }
+        Ok(url)
+    }
+
+    fn endpoint_url(&self, segments: &[&str]) -> Result<Url, JiraClientError> {
         let mut url = self.base_url.clone();
         url.set_query(None);
         url.set_fragment(None);
@@ -163,15 +217,6 @@ impl JiraClient {
         let response = self.authenticated_get(url)?;
         let response = Self::check_json_response(response, error_resource)?;
         response.json().map_err(JiraClientError::http)
-    }
-
-    pub(crate) fn get_bounded_metadata_json_url<T: DeserializeOwned>(
-        &self,
-        url: Url,
-        error_resource: &'static str,
-    ) -> Result<T, JiraClientError> {
-        let response = self.authenticated_get(url)?;
-        Self::bounded_metadata_json(response, error_resource)
     }
 
     pub(crate) fn bounded_metadata_json<T: DeserializeOwned>(
@@ -217,21 +262,7 @@ impl JiraClient {
         [format!("Basic {encoded}"), encoded, self.api_token.clone()]
     }
 
-    /// Sends an authenticated GET for attachment content. This client
-    /// follows no redirects, so the credentials never leave the configured
-    /// origin.
-    pub(crate) fn authenticated_attachment_get(
-        &self,
-        url: Url,
-    ) -> Result<Response, JiraClientError> {
-        self.attachment_http
-            .get(url)
-            .basic_auth(&self.email, Some(&self.api_token))
-            .send()
-            .map_err(|source| JiraClientError::AttachmentHttp { source })
-    }
-
-    pub(crate) fn authenticated_get(&self, url: Url) -> Result<Response, JiraClientError> {
+    fn authenticated_get(&self, url: Url) -> Result<Response, JiraClientError> {
         self.http
             .get(url)
             .basic_auth(&self.email, Some(&self.api_token))
@@ -586,5 +617,56 @@ mod tests {
         let error = client(&server).myself().unwrap_err();
 
         assert!(matches!(error, JiraClientError::Api { status: 400 }));
+    }
+
+    #[test]
+    fn error_messages_join_jira_errors_and_redact_credentials() {
+        let encoded = AUTH_HEADER.strip_prefix("Basic ").unwrap();
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(GET).path("/rest/api/3/myself");
+            then.status(400).json_body(serde_json::json!({
+                "errorMessages": [format!("header {AUTH_HEADER} and {encoded}")],
+                "errors": {"field": "token secret-token"}
+            }));
+        });
+        let client = client(&server);
+
+        let response = client.get(&["rest", "api", "3", "myself"], &[]).unwrap();
+
+        assert_eq!(
+            client.error_messages(response).as_deref(),
+            Some("header [REDACTED] and [REDACTED]; field: token [REDACTED]")
+        );
+    }
+
+    #[test]
+    fn request_urls_stay_below_the_base_url_and_keep_the_query_order() {
+        let server = MockServer::start();
+        let mock = server.mock(|when, then| {
+            when.method(GET)
+                .path("/rest/api/3/issue/a%2Fb")
+                .query_param("first", "1 2")
+                .query_param("second", "&");
+            then.status(200);
+        });
+        let client = client(&server);
+
+        let url = client
+            .request_url(
+                &["rest", "api", "3", "issue", "a/b"],
+                &[("first", "1 2"), ("second", "&")],
+            )
+            .unwrap();
+        client
+            .get(
+                &["rest", "api", "3", "issue", "a/b"],
+                &[("first", "1 2"), ("second", "&")],
+            )
+            .unwrap();
+
+        assert_eq!(url.query(), Some("first=1+2&second=%26"));
+        assert_eq!(client.request_url(&["rest"], &[]).unwrap().query(), None);
+        mock.assert_calls(1);
     }
 }

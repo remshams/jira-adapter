@@ -16,12 +16,11 @@ const MAX_COMMENTS: usize = 1000;
 
 impl JiraClient {
     pub(crate) fn issue(&self, issue_key: &IssueKey) -> Result<Issue, JiraClientError> {
-        let mut url = self.endpoint_url(&["rest", "api", "3", "issue", issue_key.as_str()])?;
-        url.query_pairs_mut().append_pair("fields", ISSUE_FIELDS);
+        let segments = ["rest", "api", "3", "issue", issue_key.as_str()];
         // The issue response now includes attachment metadata. Bound the
         // complete response so a large attachment list cannot bypass its
         // metadata limit through `issue read`.
-        self.get_bounded_metadata_json_url(url, "issue")
+        self.get_metadata_json(&segments, &[("fields", ISSUE_FIELDS)], "issue")
     }
 
     /// Returns the issue's remote links, such as pull request URLs, in Jira's
@@ -30,15 +29,15 @@ impl JiraClient {
         &self,
         issue_key: &IssueKey,
     ) -> Result<Vec<RemoteLink>, JiraClientError> {
-        let url = self.endpoint_url(&[
+        let segments = [
             "rest",
             "api",
             "3",
             "issue",
             issue_key.as_str(),
             "remotelink",
-        ])?;
-        self.get_bounded_metadata_json_url(url, "remote links")
+        ];
+        self.get_metadata_json(&segments, &[], "remote links")
     }
 
     /// Returns up to 1000 of the issue's comments, oldest first. Each request
@@ -69,13 +68,15 @@ impl JiraClient {
         start_at: usize,
         max_results: usize,
     ) -> Result<CommentPage, JiraClientError> {
-        let mut url =
-            self.endpoint_url(&["rest", "api", "3", "issue", issue_key.as_str(), "comment"])?;
-        url.query_pairs_mut()
-            .append_pair("startAt", &start_at.to_string())
-            .append_pair("maxResults", &max_results.to_string())
-            .append_pair("orderBy", "created");
-        self.get_bounded_metadata_json_url(url, "comments")
+        let segments = ["rest", "api", "3", "issue", issue_key.as_str(), "comment"];
+        let start_at = start_at.to_string();
+        let max_results = max_results.to_string();
+        let query = [
+            ("startAt", start_at.as_str()),
+            ("maxResults", max_results.as_str()),
+            ("orderBy", "created"),
+        ];
+        self.get_metadata_json(&segments, &query, "comments")
     }
 }
 

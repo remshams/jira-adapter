@@ -22,9 +22,9 @@ impl JiraClient {
         &self,
         issue_key: &IssueKey,
     ) -> Result<IssueReference, JiraClientError> {
-        let mut url = self.endpoint_url(&["rest", "api", "3", "issue", issue_key.as_str()])?;
-        url.query_pairs_mut().append_pair("fields", "issuetype");
-        let issue: MinimalIssue = self.get_bounded_metadata_json_url(url, "issue")?;
+        let segments = ["rest", "api", "3", "issue", issue_key.as_str()];
+        let issue: MinimalIssue =
+            self.get_metadata_json(&segments, &[("fields", "issuetype")], "issue")?;
         let issue_type = issue
             .fields
             .and_then(|fields| fields.issue_type)

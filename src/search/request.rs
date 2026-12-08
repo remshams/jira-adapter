@@ -47,17 +47,16 @@ impl JiraClient {
         max_results: usize,
         token: Option<&str>,
     ) -> Result<SearchPage, JiraClientError> {
-        let mut url = self.endpoint_url(&["rest", "api", "3", "search", "jql"])?;
-        let mut query = url.query_pairs_mut();
-        query
-            .append_pair("jql", jql)
-            .append_pair("maxResults", &max_results.to_string())
-            .append_pair("fields", SEARCH_FIELDS);
+        let max_results = max_results.to_string();
+        let mut query = vec![
+            ("jql", jql),
+            ("maxResults", max_results.as_str()),
+            ("fields", SEARCH_FIELDS),
+        ];
         if let Some(token) = token {
-            query.append_pair("nextPageToken", token);
+            query.push(("nextPageToken", token));
         }
-        drop(query);
-        let response = self.authenticated_get(url)?;
+        let response = self.get(&["rest", "api", "3", "search", "jql"], &query)?;
         if response.status() == StatusCode::BAD_REQUEST {
             return Err(self.error_messages(response).map_or(
                 JiraClientError::Api { status: 400 },

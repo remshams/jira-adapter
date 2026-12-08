@@ -27,9 +27,9 @@ impl JiraClient {
         &self,
         issue_key: &IssueKey,
     ) -> Result<Vec<Attachment>, JiraClientError> {
-        let mut url = self.endpoint_url(&["rest", "api", "3", "issue", issue_key.as_str()])?;
-        url.query_pairs_mut().append_pair("fields", "attachment");
-        let issue: AttachmentIssue = self.get_bounded_metadata_json_url(url, "issue")?;
+        let segments = ["rest", "api", "3", "issue", issue_key.as_str()];
+        let issue: AttachmentIssue =
+            self.get_metadata_json(&segments, &[("fields", "attachment")], "issue")?;
         Ok(issue.fields.attachment)
     }
 
@@ -39,10 +39,9 @@ impl JiraClient {
     /// resource URLs are never accepted here.
     pub(crate) fn attachment_content(&self, id: &str) -> Result<Response, JiraClientError> {
         validate_attachment_id(id)?;
-        let mut url = self.endpoint_url(&["rest", "api", "3", "attachment", "content", id])?;
-        url.query_pairs_mut().append_pair("redirect", "false");
+        let segments = ["rest", "api", "3", "attachment", "content", id];
 
-        let response = self.authenticated_attachment_get(url)?;
+        let response = self.get_attachment(&segments, &[("redirect", "false")])?;
         let status = response.status();
         if status == StatusCode::OK {
             return Ok(response);
