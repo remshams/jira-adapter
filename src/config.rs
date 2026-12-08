@@ -36,20 +36,40 @@ impl fmt::Debug for Config {
     }
 }
 
+pub const JIRA_VARS: [&str; 3] = [BASE_URL_VAR, EMAIL_VAR, API_TOKEN_VAR];
+pub const XRAY_VARS: [&str; 3] = [
+    XRAY_BASE_URL_VAR,
+    XRAY_CLIENT_ID_VAR,
+    XRAY_CLIENT_SECRET_VAR,
+];
+
+/// How errors and `jcli doctor` name the `.env` file. jcli only ever reads
+/// the `.env` in the working directory, so the relative form is exact and
+/// keeps the project path out of messages that agents paste elsewhere.
+pub const DOT_ENV_LABEL: &str = "./.env";
+
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum ConfigError {
-    #[error("missing configuration value {0}")]
-    Missing(&'static str),
+    #[error("missing configuration value {name} (checked {})", checked_sources(.user_file.as_deref()))]
+    Missing {
+        name: &'static str,
+        user_file: Option<String>,
+    },
     #[error("configuration value {0} is set but empty")]
     Empty(&'static str),
     #[error("invalid URL in {0}")]
     InvalidBaseUrl(&'static str),
-    #[error("configuration file exists but cannot be read")]
-    Unreadable,
-    #[error("configuration file is malformed")]
-    Malformed,
-    #[error("the project .env file is invalid")]
-    DotEnvInvalid,
+    #[error("configuration file {0} cannot be read")]
+    Unreadable(String),
+    #[error("configuration file {0} is malformed")]
+    Malformed(String),
+}
+
+fn checked_sources(user_file: Option<&str>) -> String {
+    match user_file {
+        Some(user_file) => format!("environment, {DOT_ENV_LABEL}, {user_file}"),
+        None => format!("environment, {DOT_ENV_LABEL}"),
+    }
 }
 
 /// One setting's value within a single source. Presence is tracked even when
@@ -97,38 +117,19 @@ impl fmt::Debug for SanitizedUrl<'_> {
 }
 
 impl Config {
-    /// Loads configuration from up to three sources.
-    ///
-    /// Precedence per setting is process environment, then the exact `.env`
-    /// in the current working directory, then the per-user TOML file. A
-    /// present value in a higher-priority source always wins, even when it
-    /// is blank or non-Unicode; only an absent value falls through.
-    ///
-    /// The `.env` is parsed without mutating the process environment so
-    /// values keep their source provenance.
+    /// Loads the Jira settings from the process environment, the `.env` in
+    /// the working directory and the per-user TOML file. See [`Sources`]
+    /// for the precedence rules.
     pub fn load() -> Result<Self, ConfigError> {
-        let dot_env = read_dot_env(Path::new(".env"))?;
-        let file = read_config_file()?;
-        Self::from_sources(
-            |name| Lookup::from_os(env::var_os(name)),
-            dot_env.as_ref(),
-            file.as_ref(),
-        )
+        Self::from_sources(&Sources::load()?)
     }
 
-    /// Testable core of `load`: takes an environment lookup, the `.env`
-    /// values, and the parsed TOML values so tests never touch the real
-    /// environment or filesystem.
-    fn from_sources(
-        env: impl Fn(&str) -> Lookup,
-        dot_env: Option<&BTreeMap<String, String>>,
-        file: Option<&FileValues>,
-    ) -> Result<Self, ConfigError> {
-        let base_url = resolved(&env, dot_env, file, BASE_URL_VAR)?;
+    pub fn from_sources(sources: &Sources) -> Result<Self, ConfigError> {
+        let base_url = sources.resolved(BASE_URL_VAR)?;
         Ok(Config {
             base_url: normalize_base_url(&base_url, BASE_URL_VAR)?,
-            email: resolved(&env, dot_env, file, EMAIL_VAR)?,
-            api_token: resolved(&env, dot_env, file, API_TOKEN_VAR)?,
+            email: sources.resolved(EMAIL_VAR)?,
+            api_token: sources.resolved(API_TOKEN_VAR)?,
         })
     }
 }
@@ -157,74 +158,169 @@ impl fmt::Debug for XrayConfig {
 }
 
 impl XrayConfig {
-    /// Loads Xray configuration with the same sources and precedence as
-    /// [`Config::load`]. See there for the exact rules.
+    /// Loads the Xray settings with the same sources and precedence as
+    /// [`Config::load`].
     pub fn load() -> Result<Self, ConfigError> {
-        let dot_env = read_dot_env(Path::new(".env"))?;
-        let file = read_config_file()?;
-        Self::from_sources(
-            |name| Lookup::from_os(env::var_os(name)),
-            dot_env.as_ref(),
-            file.as_ref(),
-        )
+        Self::from_sources(&Sources::load()?)
     }
 
-    /// Testable core of `load`, mirroring `Config::from_sources`.
-    fn from_sources(
-        env: impl Fn(&str) -> Lookup,
-        dot_env: Option<&BTreeMap<String, String>>,
-        file: Option<&FileValues>,
-    ) -> Result<Self, ConfigError> {
-        let base_url = resolved(&env, dot_env, file, XRAY_BASE_URL_VAR)?;
+    pub fn from_sources(sources: &Sources) -> Result<Self, ConfigError> {
+        let base_url = sources.resolved(XRAY_BASE_URL_VAR)?;
         Ok(XrayConfig {
             base_url: normalize_base_url(&base_url, XRAY_BASE_URL_VAR)?,
-            client_id: resolved(&env, dot_env, file, XRAY_CLIENT_ID_VAR)?,
-            client_secret: resolved(&env, dot_env, file, XRAY_CLIENT_SECRET_VAR)?,
+            client_id: sources.resolved(XRAY_CLIENT_ID_VAR)?,
+            client_secret: sources.resolved(XRAY_CLIENT_SECRET_VAR)?,
         })
     }
 }
 
-/// Picks one credential setting: environment over `.env` over TOML. A
-/// present-but-blank or non-Unicode value in a source is authoritative and
-/// reports `Empty` instead of falling through; only absence falls through.
-/// Blank TOML values keep their presence, so they report `Empty` while
-/// omitted keys report `Missing`.
-fn resolved(
-    env: &impl Fn(&str) -> Lookup,
-    dot_env: Option<&BTreeMap<String, String>>,
-    file: Option<&FileValues>,
-    name: &'static str,
-) -> Result<String, ConfigError> {
-    match env(name) {
-        Lookup::Value(value) => content_or_empty(value, name),
-        Lookup::NonUnicode => Err(ConfigError::Empty(name)),
-        Lookup::Absent => resolved_from_files(dot_env, file, name),
+/// Where a setting's value came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    Environment,
+    DotEnv,
+    UserFile,
+}
+
+/// What the sources hold for one setting, without its value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingState {
+    Set(Source),
+    /// Present but blank, or not valid Unicode in the environment. The
+    /// setting fails even when a lower source has a value.
+    Empty(Source),
+    Missing,
+}
+
+/// The per-user TOML file: how messages name it, and its values when it
+/// exists.
+struct UserFile {
+    label: String,
+    values: Option<FileValues>,
+}
+
+/// The three configuration sources, read once.
+///
+/// Precedence per setting is the process environment, then the exact `.env`
+/// in the working directory, then the per-user TOML file. A present value
+/// in a higher source always wins, even when it is blank or non-Unicode;
+/// only an absent value falls through. The `.env` is parsed without
+/// mutating the process environment so values keep their source.
+///
+/// Both files are read on load, so a broken file fails every command, even
+/// one whose settings all come from the environment.
+///
+/// `Sources` has no `Debug` implementation, because it holds credentials.
+pub struct Sources {
+    env: BTreeMap<&'static str, Lookup>,
+    dot_env: Option<BTreeMap<String, String>>,
+    user_file: Option<UserFile>,
+}
+
+impl Sources {
+    pub fn load() -> Result<Self, ConfigError> {
+        let dot_env = read_dot_env(Path::new(".env"))?;
+        let home = env::var_os("HOME");
+        let user_file = match discover_config_path_with(
+            env::var_os("XDG_CONFIG_HOME").as_deref(),
+            home.as_deref(),
+        ) {
+            Some(path) => {
+                let label = path_label(&path, home.as_deref());
+                let values = read_config_file_at(&path, &label)?;
+                Some(UserFile { label, values })
+            }
+            None => None,
+        };
+        let env = JIRA_VARS
+            .iter()
+            .chain(&XRAY_VARS)
+            .map(|name| (*name, Lookup::from_os(env::var_os(name))))
+            .collect();
+        Ok(Sources {
+            env,
+            dot_env,
+            user_file,
+        })
+    }
+
+    /// Whether the `.env` in the working directory exists.
+    pub fn has_dot_env(&self) -> bool {
+        self.dot_env.is_some()
+    }
+
+    /// How messages name the per-user TOML file, or `None` when jcli has no
+    /// usable home directory to look in.
+    pub fn user_file_label(&self) -> Option<&str> {
+        self.user_file.as_ref().map(|file| file.label.as_str())
+    }
+
+    /// Whether the per-user TOML file exists.
+    pub fn has_user_file(&self) -> bool {
+        self.user_file
+            .as_ref()
+            .is_some_and(|file| file.values.is_some())
+    }
+
+    /// How messages name a source.
+    pub fn source_label(&self, source: Source) -> &str {
+        match source {
+            Source::Environment => "environment",
+            Source::DotEnv => DOT_ENV_LABEL,
+            Source::UserFile => self.user_file_label().unwrap_or("user configuration file"),
+        }
+    }
+
+    /// Reports which source sets `name` and whether the value has content.
+    pub fn setting(&self, name: &str) -> SettingState {
+        match self.lookup(name) {
+            Some((source, Lookup::Value(value))) if has_content(&value) => {
+                SettingState::Set(source)
+            }
+            Some((source, _)) => SettingState::Empty(source),
+            None => SettingState::Missing,
+        }
+    }
+
+    /// The first source that holds `name`. An absent value falls through;
+    /// a blank or non-Unicode one does not.
+    fn lookup(&self, name: &str) -> Option<(Source, Lookup)> {
+        if let Some(lookup) = self
+            .env
+            .get(name)
+            .filter(|lookup| **lookup != Lookup::Absent)
+        {
+            return Some((Source::Environment, lookup.clone()));
+        }
+        if let Some(value) = self.dot_env.as_ref().and_then(|values| values.get(name)) {
+            return Some((Source::DotEnv, Lookup::Value(value.clone())));
+        }
+        let file = self.user_file.as_ref()?.values.as_ref()?;
+        file.get(name)
+            .map(|value| (Source::UserFile, Lookup::Value(value.to_owned())))
+    }
+
+    /// Picks one setting's value. A present-but-blank value must not fall
+    /// through to a lower source: that could combine credentials from two
+    /// different sources.
+    fn resolved(&self, name: &'static str) -> Result<String, ConfigError> {
+        match self.lookup(name) {
+            Some((_, Lookup::Value(value))) if has_content(&value) => Ok(value),
+            Some(_) => Err(ConfigError::Empty(name)),
+            None => Err(ConfigError::Missing {
+                name,
+                user_file: self.user_file_label().map(str::to_owned),
+            }),
+        }
     }
 }
 
-/// The `.env` and TOML part of [`resolved`], used when the environment does
-/// not set `name`.
-fn resolved_from_files(
-    dot_env: Option<&BTreeMap<String, String>>,
-    file: Option<&FileValues>,
-    name: &'static str,
-) -> Result<String, ConfigError> {
-    if let Some(value) = dot_env.and_then(|values| values.get(name)) {
-        return content_or_empty(value.clone(), name);
-    }
-    match file.and_then(|file| file.get(name)) {
-        Some(value) => content_or_empty(value.to_owned(), name),
-        None => Err(ConfigError::Missing(name)),
-    }
-}
-
-fn content_or_empty(value: String, name: &'static str) -> Result<String, ConfigError> {
-    // A present-but-blank value must not fall through to a lower-priority
-    // source: that could combine credentials from two different sources.
-    if has_content(&value) {
-        Ok(value)
-    } else {
-        Err(ConfigError::Empty(name))
+/// Names a path for messages, with the home directory shortened to `~` so
+/// the user name stays out of output that agents paste elsewhere.
+fn path_label(path: &Path, home: Option<&OsStr>) -> String {
+    match home.and_then(|home| path.strip_prefix(home).ok()) {
+        Some(relative) => format!("~/{}", relative.display()),
+        None => path.display().to_string(),
     }
 }
 
@@ -238,7 +334,7 @@ fn content_or_empty(value: String, name: &'static str) -> Result<String, ConfigE
 /// present; raw URLs (which may carry userinfo, query, or fragment data)
 /// and credentials never reach debug output, even in test assertion
 /// messages.
-#[derive(Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FileValues {
     base_url: Option<String>,
@@ -291,59 +387,48 @@ fn read_dot_env(path: &Path) -> Result<Option<BTreeMap<String, String>>, ConfigE
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err(ConfigError::Unreadable),
+        Err(_) => return Err(ConfigError::Unreadable(DOT_ENV_LABEL.to_owned())),
     };
     // `dotenvy::Iter::load` removes this marker before parsing. Keep the
     // same behavior while parsing without mutating the process environment.
     let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
-    let contents = std::str::from_utf8(bytes).map_err(|_| ConfigError::DotEnvInvalid)?;
+    let malformed = || ConfigError::Malformed(DOT_ENV_LABEL.to_owned());
+    let contents = std::str::from_utf8(bytes).map_err(|_| malformed())?;
     let mut values = BTreeMap::new();
     for entry in dotenvy::Iter::new(contents.as_bytes()) {
         let Ok((key, value)) = entry else {
-            return Err(ConfigError::DotEnvInvalid);
+            return Err(malformed());
         };
         values.entry(key).or_insert(value);
     }
     Ok(Some(values))
 }
 
-/// Reads and parses the optional per-user TOML configuration file. Only the
-/// per-user path is used; there is no system-wide fallback. A missing file
-/// is normal and yields `None`; anything else wrong with a present file is
-/// a generic error that never echoes its contents.
-fn read_config_file() -> Result<Option<FileValues>, ConfigError> {
-    let Some(path) = discover_config_path() else {
-        return Ok(None);
-    };
-    read_config_file_at(&path)
-}
-
-fn read_config_file_at(path: &Path) -> Result<Option<FileValues>, ConfigError> {
+/// Reads and parses the optional per-user TOML configuration file. A
+/// missing file is normal and yields `None`; anything else wrong with a
+/// present file is an error that names the file by `label` and never
+/// echoes its contents.
+fn read_config_file_at(path: &Path, label: &str) -> Result<Option<FileValues>, ConfigError> {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err(ConfigError::Unreadable),
+        Err(_) => return Err(ConfigError::Unreadable(label.to_owned())),
     };
-    let contents = String::from_utf8(bytes).map_err(|_| ConfigError::Malformed)?;
-    parse_config_file(&contents).map(Some)
+    let malformed = || ConfigError::Malformed(label.to_owned());
+    let contents = String::from_utf8(bytes).map_err(|_| malformed())?;
+    parse_config_file(&contents).map(Some).ok_or_else(malformed)
 }
 
-fn parse_config_file(contents: &str) -> Result<FileValues, ConfigError> {
-    toml::from_str(contents).map_err(|_| ConfigError::Malformed)
+fn parse_config_file(contents: &str) -> Option<FileValues> {
+    toml::from_str(contents).ok()
 }
 
 /// Picks the per-user configuration file: `$XDG_CONFIG_HOME/jcli/config.toml`
 /// when `XDG_CONFIG_HOME` is set, non-empty and absolute, otherwise
 /// `~/.config/jcli/config.toml` when the home directory is absolute. A
 /// relative value would resolve against the current working directory and
-/// is therefore never used as a credential path.
-fn discover_config_path() -> Option<PathBuf> {
-    discover_config_path_with(
-        env::var_os("XDG_CONFIG_HOME").as_deref(),
-        env::var_os("HOME").as_deref(),
-    )
-}
-
+/// is therefore never used as a credential path. There is no system-wide
+/// fallback.
 fn discover_config_path_with(xdg: Option<&OsStr>, home: Option<&OsStr>) -> Option<PathBuf> {
     if let Some(config_home) = xdg.filter(|value| !value.is_empty()) {
         let config_home = Path::new(config_home);
@@ -392,6 +477,37 @@ mod tests {
         Lookup::Absent
     }
 
+    const USER_FILE_LABEL: &str = "~/.config/jcli/config.toml";
+
+    /// Builds `Sources` from an environment lookup, the `.env` values and
+    /// the parsed TOML values, so tests never touch the real environment or
+    /// filesystem. A given TOML file is named by `USER_FILE_LABEL`.
+    fn sources(
+        env: impl Fn(&str) -> Lookup,
+        dot_env: Option<&BTreeMap<String, String>>,
+        file: Option<&FileValues>,
+    ) -> Sources {
+        Sources {
+            env: JIRA_VARS
+                .iter()
+                .chain(&XRAY_VARS)
+                .map(|name| (*name, env(name)))
+                .collect(),
+            dot_env: dot_env.cloned(),
+            user_file: file.map(|values| UserFile {
+                label: USER_FILE_LABEL.to_owned(),
+                values: Some(values.clone()),
+            }),
+        }
+    }
+
+    fn missing(name: &'static str, user_file: Option<&str>) -> ConfigError {
+        ConfigError::Missing {
+            name,
+            user_file: user_file.map(str::to_owned),
+        }
+    }
+
     fn dot_env_values(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
         pairs
             .iter()
@@ -415,7 +531,7 @@ mod tests {
 
     #[test]
     fn loads_all_three_variables() {
-        let config = Config::from_sources(vars(ALL), None, None).unwrap();
+        let config = Config::from_sources(&sources(vars(ALL), None, None)).unwrap();
         assert_eq!(config.base_url.as_str(), "https://example.atlassian.net/");
         assert_eq!(config.email, "jane@example.com");
         assert_eq!(config.api_token, "secret-token");
@@ -425,7 +541,7 @@ mod tests {
     fn keeps_a_base_url_with_a_path_prefix_intact() {
         let mut all = ALL.to_vec();
         all[0] = (BASE_URL_VAR, "https://example.com/jira");
-        let config = Config::from_sources(vars(&all), None, None).unwrap();
+        let config = Config::from_sources(&sources(vars(&all), None, None)).unwrap();
         assert_eq!(config.base_url.as_str(), "https://example.com/jira/");
     }
 
@@ -433,18 +549,18 @@ mod tests {
     fn accepts_a_plaintext_url_that_parses() {
         let mut all = ALL.to_vec();
         all[0] = (BASE_URL_VAR, "http://localhost:8080");
-        let config = Config::from_sources(vars(&all), None, None).unwrap();
+        let config = Config::from_sources(&sources(vars(&all), None, None)).unwrap();
         assert_eq!(config.base_url.as_str(), "http://localhost:8080/");
     }
 
     #[test]
     fn reports_the_first_missing_variable() {
-        let err = Config::from_sources(vars(&ALL[1..]), None, None).unwrap_err();
-        assert_eq!(err, ConfigError::Missing(BASE_URL_VAR));
+        let err = Config::from_sources(&sources(vars(&ALL[1..]), None, None)).unwrap_err();
+        assert_eq!(err, missing(BASE_URL_VAR, None));
 
         let without_token = &ALL[..2];
-        let err = Config::from_sources(vars(without_token), None, None).unwrap_err();
-        assert_eq!(err, ConfigError::Missing(API_TOKEN_VAR));
+        let err = Config::from_sources(&sources(vars(without_token), None, None)).unwrap_err();
+        assert_eq!(err, missing(API_TOKEN_VAR, None));
     }
 
     #[test]
@@ -455,7 +571,7 @@ mod tests {
             (API_TOKEN_VAR, "token"),
         ];
         assert_eq!(
-            Config::from_sources(vars(&all), None, None).unwrap_err(),
+            Config::from_sources(&sources(vars(&all), None, None)).unwrap_err(),
             ConfigError::Empty(EMAIL_VAR)
         );
     }
@@ -471,7 +587,7 @@ mod tests {
         ];
 
         assert_eq!(
-            Config::from_sources(vars(&all), Some(&dot_env), Some(&file)).unwrap_err(),
+            Config::from_sources(&sources(vars(&all), Some(&dot_env), Some(&file))).unwrap_err(),
             ConfigError::Empty(EMAIL_VAR)
         );
     }
@@ -487,7 +603,7 @@ mod tests {
         };
 
         assert_eq!(
-            Config::from_sources(env, None, Some(&file)).unwrap_err(),
+            Config::from_sources(&sources(env, None, Some(&file))).unwrap_err(),
             ConfigError::Empty(EMAIL_VAR)
         );
     }
@@ -500,7 +616,7 @@ mod tests {
             (API_TOKEN_VAR, "token"),
         ];
         assert_eq!(
-            Config::from_sources(vars(&all), None, None).unwrap_err(),
+            Config::from_sources(&sources(vars(&all), None, None)).unwrap_err(),
             ConfigError::InvalidBaseUrl(BASE_URL_VAR)
         );
         assert_eq!(
@@ -511,7 +627,7 @@ mod tests {
 
     #[test]
     fn debug_output_never_contains_credentials() {
-        let config = Config::from_sources(vars(ALL), None, None).unwrap();
+        let config = Config::from_sources(&sources(vars(ALL), None, None)).unwrap();
         let rendered = format!("{config:?}");
         assert!(rendered.contains("base_url"));
         assert!(!rendered.contains("jane@example.com"));
@@ -533,28 +649,30 @@ mod tests {
 
     #[test]
     fn unknown_keys_are_rejected() {
-        assert_eq!(
-            parse_config_file("base_ur1 = \"https://x\"\n").unwrap_err(),
-            ConfigError::Malformed
-        );
-        assert_eq!(
-            parse_config_file("[table]\nkey = \"x\"\n").unwrap_err(),
-            ConfigError::Malformed
-        );
+        assert!(parse_config_file("base_ur1 = \"https://x\"\n").is_none());
+        assert!(parse_config_file("[table]\nkey = \"x\"\n").is_none());
     }
 
     #[test]
-    fn malformed_file_is_a_generic_error_without_file_contents() {
+    fn malformed_file_names_the_file_without_its_contents() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
         let secret = "token-value";
-        let contents = format!("base_url = \"https://x\"\nemail = 123\napi_token = \"{secret}\"\n");
+        write_file(
+            &path,
+            &format!("base_url = \"https://x\"\nemail = 123\napi_token = \"{secret}\"\n"),
+        );
 
-        let error = parse_config_file(&contents).unwrap_err();
+        let error = read_config_file_at(&path, USER_FILE_LABEL).unwrap_err();
 
-        assert_eq!(error, ConfigError::Malformed);
+        assert_eq!(error, ConfigError::Malformed(USER_FILE_LABEL.to_owned()));
         let message = error.to_string();
+        assert_eq!(
+            message,
+            "configuration file ~/.config/jcli/config.toml is malformed"
+        );
         assert!(!message.contains(secret));
         assert!(!message.contains("email = 123"));
-        assert!(!message.contains("expected"));
     }
 
     #[test]
@@ -565,7 +683,8 @@ mod tests {
             (EMAIL_VAR, "dotenv@example.com"),
             (API_TOKEN_VAR, "dotenv-token"),
         ]);
-        let config = Config::from_sources(vars(ALL), Some(&dot_env), Some(&file)).unwrap();
+        let config =
+            Config::from_sources(&sources(vars(ALL), Some(&dot_env), Some(&file))).unwrap();
         assert_eq!(config.base_url.as_str(), "https://example.atlassian.net/");
         assert_eq!(config.email, "jane@example.com");
         assert_eq!(config.api_token, "secret-token");
@@ -580,7 +699,7 @@ mod tests {
             (API_TOKEN_VAR, "dotenv-token"),
         ]);
 
-        let config = Config::from_sources(absent, Some(&dot_env), Some(&file)).unwrap();
+        let config = Config::from_sources(&sources(absent, Some(&dot_env), Some(&file))).unwrap();
         assert_eq!(config.base_url.as_str(), "https://dotenv.example.com/");
         assert_eq!(config.email, "dotenv@example.com");
         assert_eq!(config.api_token, "dotenv-token");
@@ -589,7 +708,7 @@ mod tests {
     #[test]
     fn the_file_supplies_values_only_when_the_dot_env_supplies_none() {
         let file = file_values(FULL_FILE);
-        let config = Config::from_sources(vars(&ALL[..1]), None, Some(&file)).unwrap();
+        let config = Config::from_sources(&sources(vars(&ALL[..1]), None, Some(&file))).unwrap();
         assert_eq!(config.base_url.as_str(), "https://example.atlassian.net/");
         assert_eq!(config.email, "file@example.com");
         assert_eq!(config.api_token, "file-token");
@@ -598,7 +717,7 @@ mod tests {
     #[test]
     fn file_only_configuration() {
         let file = file_values(FULL_FILE);
-        let config = Config::from_sources(absent, None, Some(&file)).unwrap();
+        let config = Config::from_sources(&sources(absent, None, Some(&file))).unwrap();
         assert_eq!(config.base_url.as_str(), "https://file.example.com/");
         assert_eq!(config.email, "file@example.com");
         assert_eq!(config.api_token, "file-token");
@@ -609,7 +728,7 @@ mod tests {
         let file = file_values(FULL_FILE);
         let dot_env = BTreeMap::new();
 
-        let config = Config::from_sources(absent, Some(&dot_env), Some(&file)).unwrap();
+        let config = Config::from_sources(&sources(absent, Some(&dot_env), Some(&file))).unwrap();
         assert_eq!(config.base_url.as_str(), "https://file.example.com/");
     }
 
@@ -623,7 +742,7 @@ mod tests {
         ];
 
         assert_eq!(
-            Config::from_sources(vars(&all), Some(&dot_env), Some(&file)).unwrap_err(),
+            Config::from_sources(&sources(vars(&all), Some(&dot_env), Some(&file))).unwrap_err(),
             ConfigError::Empty(EMAIL_VAR)
         );
     }
@@ -637,14 +756,9 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(
-            read_dot_env(&dir.path().join(".env")).unwrap_err(),
-            ConfigError::DotEnvInvalid
-        );
-        assert_eq!(
-            ConfigError::DotEnvInvalid.to_string(),
-            "the project .env file is invalid"
-        );
+        let error = read_dot_env(&dir.path().join(".env")).unwrap_err();
+        assert_eq!(error, ConfigError::Malformed(DOT_ENV_LABEL.to_owned()));
+        assert_eq!(error.to_string(), "configuration file ./.env is malformed");
     }
 
     #[test]
@@ -653,15 +767,23 @@ mod tests {
         let path = dir.path().join(".env");
         fs::create_dir(&path).unwrap();
 
-        assert_eq!(read_dot_env(&path).unwrap_err(), ConfigError::Unreadable);
+        let error = read_dot_env(&path).unwrap_err();
+        assert_eq!(error, ConfigError::Unreadable(DOT_ENV_LABEL.to_owned()));
+        assert_eq!(
+            error.to_string(),
+            "configuration file ./.env cannot be read"
+        );
     }
 
     #[test]
     fn a_value_missing_from_all_sources_is_a_configuration_error() {
         let file = file_values("base_url = \"https://file.example.com\"\n");
+        let error = Config::from_sources(&sources(absent, None, Some(&file))).unwrap_err();
+        assert_eq!(error, missing(EMAIL_VAR, Some(USER_FILE_LABEL)));
         assert_eq!(
-            Config::from_sources(absent, None, Some(&file)).unwrap_err(),
-            ConfigError::Missing(EMAIL_VAR)
+            error.to_string(),
+            "missing configuration value JIRA_EMAIL \
+             (checked environment, ./.env, ~/.config/jcli/config.toml)"
         );
     }
 
@@ -669,14 +791,14 @@ mod tests {
     fn a_blank_file_value_reports_empty_while_an_omitted_key_reports_missing() {
         let file = file_values("base_url = \"https://file.example.com\"\nemail = \"\"\n");
         assert_eq!(
-            Config::from_sources(absent, None, Some(&file)).unwrap_err(),
+            Config::from_sources(&sources(absent, None, Some(&file))).unwrap_err(),
             ConfigError::Empty(EMAIL_VAR)
         );
 
         let file = file_values("base_url = \"https://file.example.com\"\n");
         assert_eq!(
-            Config::from_sources(absent, None, Some(&file)).unwrap_err(),
-            ConfigError::Missing(EMAIL_VAR)
+            Config::from_sources(&sources(absent, None, Some(&file))).unwrap_err(),
+            missing(EMAIL_VAR, Some(USER_FILE_LABEL))
         );
     }
 
@@ -684,7 +806,7 @@ mod tests {
     fn file_values_are_validated_like_environment_values() {
         let file = file_values("base_url = \"not a url\"\n");
         assert_eq!(
-            Config::from_sources(absent, None, Some(&file)).unwrap_err(),
+            Config::from_sources(&sources(absent, None, Some(&file))).unwrap_err(),
             ConfigError::InvalidBaseUrl(BASE_URL_VAR)
         );
     }
@@ -738,6 +860,93 @@ mod tests {
         assert_eq!(
             values.get(EMAIL_VAR).map(String::as_str),
             Some("bom@example.com")
+        );
+    }
+
+    #[test]
+    fn setting_names_the_source_that_wins_without_the_value() {
+        let file = file_values(FULL_FILE);
+        let dot_env = dot_env_values(&[(EMAIL_VAR, "dotenv@example.com"), (API_TOKEN_VAR, " ")]);
+        let layered = sources(vars(&ALL[..1]), Some(&dot_env), Some(&file));
+
+        assert_eq!(
+            layered.setting(BASE_URL_VAR),
+            SettingState::Set(Source::Environment)
+        );
+        assert_eq!(
+            layered.setting(EMAIL_VAR),
+            SettingState::Set(Source::DotEnv)
+        );
+        assert_eq!(
+            layered.setting(API_TOKEN_VAR),
+            SettingState::Empty(Source::DotEnv)
+        );
+        assert_eq!(layered.setting(XRAY_BASE_URL_VAR), SettingState::Missing);
+
+        let file_only = sources(absent, None, Some(&file));
+        assert_eq!(
+            file_only.setting(EMAIL_VAR),
+            SettingState::Set(Source::UserFile)
+        );
+    }
+
+    #[test]
+    fn a_non_unicode_environment_value_is_an_empty_setting() {
+        let env = |name: &str| match name {
+            EMAIL_VAR => Lookup::NonUnicode,
+            _ => Lookup::Absent,
+        };
+        let file = file_values(FULL_FILE);
+
+        let layered = sources(env, None, Some(&file));
+
+        assert_eq!(
+            layered.setting(EMAIL_VAR),
+            SettingState::Empty(Source::Environment)
+        );
+    }
+
+    #[test]
+    fn sources_report_which_files_exist_and_how_they_are_named() {
+        let file = file_values(FULL_FILE);
+        let dot_env = BTreeMap::new();
+        let found = sources(absent, Some(&dot_env), Some(&file));
+        assert!(found.has_dot_env());
+        assert!(found.has_user_file());
+        assert_eq!(found.user_file_label(), Some(USER_FILE_LABEL));
+        assert_eq!(found.source_label(Source::Environment), "environment");
+        assert_eq!(found.source_label(Source::DotEnv), "./.env");
+        assert_eq!(found.source_label(Source::UserFile), USER_FILE_LABEL);
+
+        let mut absent_file = sources(absent, None, Some(&file));
+        absent_file.user_file.as_mut().unwrap().values = None;
+        assert!(!absent_file.has_dot_env());
+        assert!(!absent_file.has_user_file());
+        assert_eq!(absent_file.user_file_label(), Some(USER_FILE_LABEL));
+
+        let no_home = sources(absent, None, None);
+        assert!(!no_home.has_user_file());
+        assert_eq!(no_home.user_file_label(), None);
+    }
+
+    #[test]
+    fn a_path_under_home_is_shortened_to_a_tilde() {
+        let home = OsStr::new("/home/jane");
+        assert_eq!(
+            path_label(Path::new("/home/jane/.config/jcli/config.toml"), Some(home)),
+            "~/.config/jcli/config.toml"
+        );
+        assert_eq!(
+            path_label(Path::new("/xdg/jcli/config.toml"), Some(home)),
+            "/xdg/jcli/config.toml"
+        );
+        assert_eq!(
+            path_label(Path::new("/home/janet/jcli/config.toml"), Some(home)),
+            "/home/janet/jcli/config.toml"
+        );
+        assert_eq!(
+            path_label(Path::new("/home/jane/jcli/config.toml"), None),
+            "/home/jane/jcli/config.toml"
         );
     }
 
@@ -802,7 +1011,7 @@ mod tests {
     fn a_missing_config_file_is_absent() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(
-            read_config_file_at(&dir.path().join("jcli/config.toml")).unwrap(),
+            read_config_file_at(&dir.path().join("jcli/config.toml"), USER_FILE_LABEL).unwrap(),
             None
         );
     }
@@ -813,7 +1022,9 @@ mod tests {
         let path = dir.path().join("config.toml");
         write_file(&path, FULL_FILE);
 
-        let file = read_config_file_at(&path).unwrap().unwrap();
+        let file = read_config_file_at(&path, USER_FILE_LABEL)
+            .unwrap()
+            .unwrap();
         assert_eq!(file.email.as_deref(), Some("file@example.com"));
     }
 
@@ -823,9 +1034,11 @@ mod tests {
         let path = dir.path().join("config-dir");
         fs::create_dir(&path).unwrap();
 
+        let error = read_config_file_at(&path, USER_FILE_LABEL).unwrap_err();
+        assert_eq!(error, ConfigError::Unreadable(USER_FILE_LABEL.to_owned()));
         assert_eq!(
-            read_config_file_at(&path).unwrap_err(),
-            ConfigError::Unreadable
+            error.to_string(),
+            "configuration file ~/.config/jcli/config.toml cannot be read"
         );
     }
 
@@ -836,8 +1049,8 @@ mod tests {
         fs::write(&path, b"email = \"\xff\xfe\"\n").unwrap();
 
         assert_eq!(
-            read_config_file_at(&path).unwrap_err(),
-            ConfigError::Malformed
+            read_config_file_at(&path, USER_FILE_LABEL).unwrap_err(),
+            ConfigError::Malformed(USER_FILE_LABEL.to_owned())
         );
     }
 
@@ -848,8 +1061,8 @@ mod tests {
         write_file(&path, "email = \n");
 
         assert_eq!(
-            read_config_file_at(&path).unwrap_err(),
-            ConfigError::Malformed
+            read_config_file_at(&path, USER_FILE_LABEL).unwrap_err(),
+            ConfigError::Malformed(USER_FILE_LABEL.to_owned())
         );
     }
 
@@ -860,7 +1073,9 @@ mod tests {
         let path = dir.path().join("config.toml");
         write_file(&path, &format!("api_token = \"{secret}\"\nemail = ]\n"));
 
-        let message = read_config_file_at(&path).unwrap_err().to_string();
+        let message = read_config_file_at(&path, USER_FILE_LABEL)
+            .unwrap_err()
+            .to_string();
         assert!(!message.contains(secret));
         assert!(!message.contains(dir.path().to_string_lossy().as_ref()));
         assert!(!message.contains("expected"));
@@ -878,7 +1093,7 @@ mod tests {
 
     #[test]
     fn loads_all_three_xray_variables() {
-        let config = XrayConfig::from_sources(vars(XRAY_ALL), None, None).unwrap();
+        let config = XrayConfig::from_sources(&sources(vars(XRAY_ALL), None, None)).unwrap();
         assert_eq!(config.base_url.as_str(), "https://xray.example.com/");
         assert_eq!(config.client_id, "xray-client");
         assert_eq!(config.client_secret, "xray-secret");
@@ -888,21 +1103,21 @@ mod tests {
     fn a_path_prefixed_xray_base_url_keeps_its_prefix_and_gains_a_trailing_slash() {
         let mut all = XRAY_ALL.to_vec();
         all[0] = (XRAY_BASE_URL_VAR, "https://example.com/xray");
-        let config = XrayConfig::from_sources(vars(&all), None, None).unwrap();
+        let config = XrayConfig::from_sources(&sources(vars(&all), None, None)).unwrap();
         assert_eq!(config.base_url.as_str(), "https://example.com/xray/");
     }
 
     #[test]
     fn a_missing_xray_variable_names_the_variable() {
-        let err = XrayConfig::from_sources(vars(&XRAY_ALL[1..]), None, None).unwrap_err();
-        assert_eq!(err, ConfigError::Missing(XRAY_BASE_URL_VAR));
+        let err = XrayConfig::from_sources(&sources(vars(&XRAY_ALL[1..]), None, None)).unwrap_err();
+        assert_eq!(err, missing(XRAY_BASE_URL_VAR, None));
 
         let without_secret = &XRAY_ALL[..2];
-        let err = XrayConfig::from_sources(vars(without_secret), None, None).unwrap_err();
-        assert_eq!(err, ConfigError::Missing(XRAY_CLIENT_SECRET_VAR));
+        let err = XrayConfig::from_sources(&sources(vars(without_secret), None, None)).unwrap_err();
+        assert_eq!(err, missing(XRAY_CLIENT_SECRET_VAR, None));
         assert_eq!(
             err.to_string(),
-            "missing configuration value XRAY_CLIENT_SECRET"
+            "missing configuration value XRAY_CLIENT_SECRET (checked environment, ./.env)"
         );
     }
 
@@ -915,7 +1130,9 @@ mod tests {
             (XRAY_CLIENT_SECRET_VAR, "dotenv-xray-secret"),
         ]);
 
-        let config = XrayConfig::from_sources(vars(XRAY_ALL), Some(&dot_env), Some(&file)).unwrap();
+        let config =
+            XrayConfig::from_sources(&sources(vars(XRAY_ALL), Some(&dot_env), Some(&file)))
+                .unwrap();
         assert_eq!(config.base_url.as_str(), "https://xray.example.com/");
         assert_eq!(config.client_id, "xray-client");
         assert_eq!(config.client_secret, "xray-secret");
@@ -924,7 +1141,7 @@ mod tests {
     #[test]
     fn the_file_supplies_xray_values_when_no_higher_source_has_them() {
         let file = file_values(FULL_XRAY_FILE);
-        let config = XrayConfig::from_sources(absent, None, Some(&file)).unwrap();
+        let config = XrayConfig::from_sources(&sources(absent, None, Some(&file))).unwrap();
         assert_eq!(config.base_url.as_str(), "https://file-xray.example.com/");
         assert_eq!(config.client_id, "file-client");
         assert_eq!(config.client_secret, "file-xray-secret");
@@ -940,7 +1157,7 @@ mod tests {
         ];
 
         assert_eq!(
-            XrayConfig::from_sources(vars(&all), None, Some(&file)).unwrap_err(),
+            XrayConfig::from_sources(&sources(vars(&all), None, Some(&file))).unwrap_err(),
             ConfigError::Empty(XRAY_CLIENT_SECRET_VAR)
         );
     }
@@ -957,15 +1174,15 @@ mod tests {
 
         let mut all = ALL.to_vec();
         all.extend_from_slice(XRAY_ALL);
-        let config = Config::from_sources(vars(&all), None, Some(&file)).unwrap();
-        let xray = XrayConfig::from_sources(vars(&all), None, Some(&file)).unwrap();
+        let config = Config::from_sources(&sources(vars(&all), None, Some(&file))).unwrap();
+        let xray = XrayConfig::from_sources(&sources(vars(&all), None, Some(&file))).unwrap();
         assert_eq!(config.email, "jane@example.com");
         assert_eq!(xray.client_id, "xray-client");
     }
 
     #[test]
     fn xray_debug_output_never_contains_secrets() {
-        let config = XrayConfig::from_sources(vars(XRAY_ALL), None, None).unwrap();
+        let config = XrayConfig::from_sources(&sources(vars(XRAY_ALL), None, None)).unwrap();
         let rendered = format!("{config:?}");
         assert!(rendered.contains("base_url"));
         assert!(!rendered.contains("xray-client"));
@@ -1036,7 +1253,7 @@ mod tests {
         ];
 
         assert_eq!(
-            XrayConfig::from_sources(vars(&all), None, None).unwrap_err(),
+            XrayConfig::from_sources(&sources(vars(&all), None, None)).unwrap_err(),
             ConfigError::InvalidBaseUrl(XRAY_BASE_URL_VAR)
         );
         assert_eq!(
