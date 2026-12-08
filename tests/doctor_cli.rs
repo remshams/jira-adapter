@@ -252,11 +252,7 @@ fn rejected_xray_credentials_exit_three() {
     let myself = myself(&server, 200);
     let auth = xray_auth(&server, 401);
     let mut env = jira_env(&server);
-    env.extend([
-        ("XRAY_BASE_URL", server.base_url()),
-        ("XRAY_CLIENT_ID", XRAY_CLIENT_ID.to_owned()),
-        ("XRAY_CLIENT_SECRET", XRAY_CLIENT_SECRET.to_owned()),
-    ]);
+    env.extend(xray_env(&server));
 
     let output = setup.doctor(&refs(&env));
 
