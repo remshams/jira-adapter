@@ -21,7 +21,9 @@ Start with [the architecture document](docs/architecture/architecture.md). Use t
 `architecture-docs` skill to change it, and update it in the same change when
 modules, dependencies, processes, external systems, requests or the CLI contract
 change. The [ADR index](docs/architecture/adr/README.md) records decisions and
-explains when to add or supersede a record.
+explains when to add or supersede a record. `architecture.html` is generated
+from `architecture.md`; regenerate it in the same change and never edit it by
+hand.
 
 ## General
 
@@ -29,8 +31,7 @@ explains when to add or supersede a record.
 
 ## Domain language
 
-Use a small subset of domain-driven design. Jira and Xray own the real domain;
-jcli only reads it.
+Jira and Xray own the domain; jcli only reads it. Keep to these four rules.
 
 - Use the project's ubiquitous language: the words the domain uses, such as
   `issue` and `attachment`. Use the same word in code, docs, output and
