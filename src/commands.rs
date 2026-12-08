@@ -2,7 +2,8 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 
 use crate::attachments::{self, AttachmentListOutput, AttachmentSelection};
-use crate::config;
+use crate::config::{self, SettingState, XRAY_VARS};
+use crate::doctor::{Check, DoctorReport};
 use crate::issue;
 use crate::issue_key::IssueKey;
 use crate::jira::client::JiraClient;
@@ -122,6 +123,61 @@ pub(crate) fn whoami() -> ! {
             write_stdout(&format!("{display_name} <{email}> ({account_id})\n"));
         }
         Err(error) => exit(3, error),
+    }
+}
+
+/// Prints where each setting comes from, then checks the Jira credentials
+/// and, when any Xray setting is present, the Xray credentials. The report
+/// goes to stdout even when a check fails; the first failure also goes to
+/// stderr and sets the exit code.
+pub(crate) fn doctor() -> ! {
+    let sources = or_exit(config::Sources::load(), 2);
+    let working_directory = std::env::current_dir()
+        .map(|path| path.display().to_string())
+        .ok();
+    let report = DoctorReport {
+        working_directory: terminal_field(working_directory.as_deref(), "<unknown>"),
+        sources: &sources,
+        jira: check_jira(&sources),
+        xray: check_xray(&sources),
+    };
+    let rendered = report.render();
+    match report.failure() {
+        None => write_stdout(&rendered),
+        Some((code, message)) => {
+            if let Err(error) = io::stdout().write_all(rendered.as_bytes()) {
+                exit(4, error);
+            }
+            exit(code, message)
+        }
+    }
+}
+
+fn check_jira(sources: &config::Sources) -> Check {
+    let config = match config::Config::from_sources(sources) {
+        Ok(config) => config,
+        Err(error) => return Check::Configuration(error.to_string()),
+    };
+    match JiraClient::new(&config).and_then(|client| client.myself()) {
+        Ok(_) => Check::Passed,
+        Err(error) => Check::Request(error.to_string()),
+    }
+}
+
+fn check_xray(sources: &config::Sources) -> Check {
+    if XRAY_VARS
+        .iter()
+        .all(|name| sources.setting(name) == SettingState::Missing)
+    {
+        return Check::NotConfigured;
+    }
+    let config = match config::XrayConfig::from_sources(sources) {
+        Ok(config) => config,
+        Err(error) => return Check::Configuration(error.to_string()),
+    };
+    match XrayClient::new(&config).and_then(|client| client.check_credentials()) {
+        Ok(()) => Check::Passed,
+        Err(error) => Check::Request(error.to_string()),
     }
 }
 
