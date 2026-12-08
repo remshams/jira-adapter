@@ -47,6 +47,7 @@ enum Command {
 #[derive(Subcommand)]
 enum IssueCommand {
     /// Print an issue's content as markdown
+    #[command(alias = "get", alias = "view")]
     Read {
         /// Canonical issue key (e.g. ABC-123)
         issue: String,
@@ -54,10 +55,14 @@ enum IssueCommand {
         #[arg(long)]
         comments: bool,
     },
-    /// List or download an issue's attachments
+    /// List or download an issue's attachments; without a subcommand,
+    /// list them
+    #[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
     Attachments {
         #[command(subcommand)]
-        command: AttachmentsCommand,
+        command: Option<AttachmentsCommand>,
+        #[command(flatten)]
+        list: ListArgs,
     },
     /// Search issues with JQL and print up to --limit matches as JSON
     Search {
@@ -81,15 +86,7 @@ enum IssueCommand {
 #[derive(Subcommand)]
 enum AttachmentsCommand {
     /// List an issue's attachments as JSON without downloading them
-    List {
-        /// Canonical issue key (e.g. ABC-123)
-        issue: String,
-        /// Accepted for compatibility; the output is always JSON
-        #[arg(long)]
-        json: bool,
-        #[command(flatten)]
-        filters: AttachmentFilters,
-    },
+    List(ListArgs),
     /// Download an issue's attachments, all or a selection (Unix only)
     Download {
         /// Canonical issue key (e.g. ABC-123)
@@ -100,6 +97,18 @@ enum AttachmentsCommand {
         #[command(flatten)]
         filters: AttachmentFilters,
     },
+}
+
+#[derive(Args)]
+struct ListArgs {
+    /// Canonical issue key (e.g. ABC-123)
+    #[arg(required = true)]
+    issue: Option<String>,
+    /// Accepted for compatibility; the output is always JSON
+    #[arg(long)]
+    json: bool,
+    #[command(flatten)]
+    filters: AttachmentFilters,
 }
 
 #[derive(Args)]
@@ -172,7 +181,9 @@ fn main() {
 fn run_issue(command: IssueCommand) -> ! {
     match command {
         IssueCommand::Read { issue, comments } => commands::read_issue(&issue, comments),
-        IssueCommand::Attachments { command } => run_attachments(command),
+        IssueCommand::Attachments { command, list } => {
+            run_attachments(command.unwrap_or(AttachmentsCommand::List(list)))
+        }
         IssueCommand::Search {
             jql,
             json: _,
@@ -183,11 +194,16 @@ fn run_issue(command: IssueCommand) -> ! {
 
 fn run_attachments(command: AttachmentsCommand) -> ! {
     match command {
-        AttachmentsCommand::List {
+        AttachmentsCommand::List(ListArgs {
             issue,
             json: _,
             filters,
-        } => commands::list_attachments(&issue, &filters.into_selection()),
+        }) => {
+            // The key is optional in the type only because a subcommand
+            // after `attachments` makes it so; clap requires it otherwise.
+            let issue = issue.expect("clap requires the issue key");
+            commands::list_attachments(&issue, &filters.into_selection())
+        }
         AttachmentsCommand::Download {
             issue,
             out,
