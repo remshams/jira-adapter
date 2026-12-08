@@ -80,7 +80,7 @@ A call tree change:
  commands::read_issue
    JiraClient::issue
 +  JiraClient::comments
-   adf::render_issue
+   issue::render_issue
 ```
 
 A control flow change:
