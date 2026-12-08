@@ -1,5 +1,5 @@
 //! Shared Jira transport: the GET-only client, status mapping, body limits
-//! and redaction, plus the response models more than one feature reads.
+//! and redaction, plus the `Account` and `Attachment` response models.
 
 pub(crate) mod account;
 pub(crate) mod attachment;
