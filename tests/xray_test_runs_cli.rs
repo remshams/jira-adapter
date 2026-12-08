@@ -695,24 +695,22 @@ fn xray_settings_are_not_required_for_jira_commands() {
 }
 
 #[test]
-fn the_json_flag_is_required() {
+fn json_is_the_output_without_the_json_flag() {
     let server = MockServer::start();
+    let jira_issue = mock_jira_issue(&server);
+    let auth = mock_auth(&server);
+    let graphql = mock_graphql(&server, page_body(2, 2));
 
-    let output = jcli(
-        &["xray", "test-runs", "TEST-123"],
-        &[
-            ("JIRA_BASE_URL", server.base_url().as_str()),
-            ("JIRA_EMAIL", "cli@example.com"),
-            ("JIRA_API_TOKEN", "cli-test-token"),
-            ("XRAY_BASE_URL", server.base_url().as_str()),
-            ("XRAY_CLIENT_ID", XRAY_CLIENT_ID),
-            ("XRAY_CLIENT_SECRET", XRAY_CLIENT_SECRET),
-        ],
-    );
+    let with_flag = run(&server, &[]);
+    let without_flag = run_args(&server, &["xray", "test-runs", "TEST-123"], &[]);
 
-    assert_eq!(output.status.code(), Some(2));
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(stderr.contains("--json"), "stderr: {stderr}");
+    jira_issue.assert_calls(2);
+    auth.assert_calls(2);
+    graphql.assert_calls(2);
+    assert_eq!(without_flag.status.code(), Some(0));
+    assert!(without_flag.stderr.is_empty());
+    assert_eq!(with_flag.status.code(), Some(0));
+    assert_eq!(without_flag.stdout, with_flag.stdout);
 }
 
 #[test]
