@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-use crate::jira::issue::AdfDocument;
+use crate::issue::model::AdfDocument;
 
 /// One issue comment: the author's display name, Jira's creation timestamp
 /// as returned, and the ADF body. Each part is `None` when Jira leaves it out.

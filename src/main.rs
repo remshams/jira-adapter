@@ -1,7 +1,7 @@
-mod adf;
 mod attachments;
 mod commands;
 mod config;
+mod issue;
 mod issue_key;
 mod jira;
 mod output;

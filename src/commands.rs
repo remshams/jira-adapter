@@ -1,9 +1,9 @@
 use std::io::{self, Write};
 use std::path::PathBuf;
 
-use crate::adf;
 use crate::attachments::{self, AttachmentListOutput, AttachmentSelection};
 use crate::config;
+use crate::issue;
 use crate::issue_key::IssueKey;
 use crate::jira::client::JiraClient;
 use crate::output::terminal_field;
@@ -20,7 +20,11 @@ pub(crate) fn read_issue(value: &str, with_comments: bool) -> ! {
     let issue = or_exit(client.issue(&issue_key), 3);
     let remote_links = or_exit(client.remote_links(&issue_key), 3);
     let comments = with_comments.then(|| or_exit(client.comments(&issue_key), 3));
-    write_stdout(&adf::render_issue(&issue, &remote_links, comments.as_ref()));
+    write_stdout(&issue::render_issue(
+        &issue,
+        &remote_links,
+        comments.as_ref(),
+    ));
 }
 
 pub(crate) fn search_issues(jql: &str, limit: u32) -> ! {

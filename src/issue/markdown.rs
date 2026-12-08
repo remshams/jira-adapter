@@ -1,8 +1,9 @@
 use serde_json::Value;
 
-use crate::jira::comment::{Comment, Comments};
-use crate::jira::issue::{Account, AdfDocument, AdfMark, AdfNode, Issue};
-use crate::jira::link::{IssueLink, RemoteLink};
+use crate::issue::comment::{Comment, Comments};
+use crate::issue::link::{IssueLink, RemoteLink};
+use crate::issue::model::{AdfDocument, AdfMark, AdfNode, Issue};
+use crate::jira::account::Account;
 
 /// Renders a complete Jira issue as stable Markdown, including its final
 /// newline. The sections follow each other in a fixed order, separated by one
@@ -802,7 +803,7 @@ mod tests {
     }
 
     fn issue(description: Option<AdfDocument>) -> Issue {
-        use crate::jira::issue::{IssueFields, IssueType, Status};
+        use crate::issue::model::{IssueFields, IssueType, Status};
 
         Issue {
             key: "ABC-123".to_string(),
