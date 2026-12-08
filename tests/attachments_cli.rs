@@ -684,7 +684,7 @@ fn no_content_requests(server: &MockServer) -> httpmock::Mock<'_> {
     })
 }
 
-fn report_ticket(server: &MockServer) -> httpmock::Mock<'_> {
+fn report_issue(server: &MockServer) -> httpmock::Mock<'_> {
     metadata(
         server,
         serde_json::json!([
@@ -700,7 +700,7 @@ fn report_ticket(server: &MockServer) -> httpmock::Mock<'_> {
 fn filtered_download_writes_and_requests_only_selected_attachments() {
     let server = MockServer::start();
     let root = tempfile::tempdir().unwrap();
-    let metadata_mock = report_ticket(&server);
+    let metadata_mock = report_issue(&server);
     let report_mock = content(&server, "/rest/api/3/attachment/content/10001", b"report");
     let screenshot_mock = content(&server, "/rest/api/3/attachment/content/10004", b"png");
     let other_mock = server.mock(|when, then| {
@@ -813,7 +813,7 @@ fn limits_apply_to_the_selected_attachments_only() {
 fn download_filter_matching_nothing_prints_no_attachments_and_creates_no_directory() {
     let server = MockServer::start();
     let root = tempfile::tempdir().unwrap();
-    let metadata_mock = report_ticket(&server);
+    let metadata_mock = report_issue(&server);
     let content_mock = no_content_requests(&server);
 
     let output = run(
@@ -841,7 +841,7 @@ fn download_filter_matching_nothing_prints_no_attachments_and_creates_no_directo
 fn filtered_list_prints_only_selected_attachments() {
     let server = MockServer::start();
     let root = tempfile::tempdir().unwrap();
-    let metadata_mock = report_ticket(&server);
+    let metadata_mock = report_issue(&server);
     let content_mock = no_content_requests(&server);
 
     let output = run(
@@ -874,7 +874,7 @@ fn filtered_list_prints_only_selected_attachments() {
 fn list_filter_matching_nothing_prints_an_empty_list() {
     let server = MockServer::start();
     let root = tempfile::tempdir().unwrap();
-    let metadata_mock = report_ticket(&server);
+    let metadata_mock = report_issue(&server);
 
     let output = run(
         &server,
