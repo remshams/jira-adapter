@@ -684,19 +684,68 @@ fn list_prints_json_without_the_json_flag() {
 }
 
 #[test]
-fn the_bare_form_is_a_usage_error() {
+fn the_bare_form_lists_the_attachments() {
     let server = MockServer::start();
     let root = tempfile::tempdir().unwrap();
-    let metadata_mock = server.mock(|when, then| {
+    let metadata_mock = metadata(
+        &server,
+        serde_json::json!([
+            attachment("10001", "log.txt", 7),
+            attachment("10002", "report.html", 9)
+        ]),
+    );
+    let content_mock = no_content_requests(&server);
+
+    let listed = run(
+        &server,
+        root.path(),
+        &[
+            "issue",
+            "attachments",
+            "list",
+            "ABC-123",
+            "--name",
+            "*.html",
+        ],
+    );
+    let bare = run(
+        &server,
+        root.path(),
+        &["issue", "attachments", "ABC-123", "--name", "*.html"],
+    );
+
+    metadata_mock.assert_calls(2);
+    content_mock.assert_calls(0);
+    assert_eq!(bare.status.code(), Some(0));
+    assert!(bare.stderr.is_empty());
+    assert_eq!(bare.stdout, listed.stdout);
+    assert!(
+        String::from_utf8(bare.stdout)
+            .unwrap()
+            .contains("report.html")
+    );
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn the_bare_form_needs_a_key_and_takes_no_subcommand_after_it() {
+    let server = MockServer::start();
+    let root = tempfile::tempdir().unwrap();
+    let anything = server.mock(|when, then| {
         when.any_request();
         then.status(200);
     });
 
-    let output = run(&server, root.path(), &["issue", "attachments", "ABC-123"]);
+    for args in [
+        &["issue", "attachments"][..],
+        &["issue", "attachments", "ABC-123", "download"][..],
+    ] {
+        let output = run(&server, root.path(), args);
 
-    assert_eq!(output.status.code(), Some(2));
-    assert!(output.stdout.is_empty());
-    metadata_mock.assert_calls(0);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(output.stdout.is_empty());
+    }
+    anything.assert_calls(0);
 }
 
 fn no_content_requests(server: &MockServer) -> httpmock::Mock<'_> {
