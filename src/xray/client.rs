@@ -208,6 +208,12 @@ impl XrayClient {
         self.collect_pages(body, &token, limit)
     }
 
+    /// Exchanges the API key for a bearer token and drops the token. Lets
+    /// `jcli doctor` check the credentials without querying any data.
+    pub fn check_credentials(&self) -> Result<(), XrayClientError> {
+        self.authenticate().map(drop)
+    }
+
     /// Requests pages of `body`'s query with increasing `start` until a stop
     /// rule holds, and merges their runs into one page.
     fn collect_pages(
@@ -1177,6 +1183,37 @@ mod tests {
 
         auth.assert();
         graphql.assert();
+    }
+
+    #[test]
+    fn check_credentials_only_exchanges_the_api_key() {
+        let server = MockServer::start();
+        let auth = auth_mock(&server);
+        let graphql = server.mock(|when, then| {
+            when.method(POST).path("/api/v2/graphql");
+            then.status(200);
+        });
+
+        client(&server).check_credentials().unwrap();
+
+        auth.assert_calls(1);
+        graphql.assert_calls(0);
+    }
+
+    #[test]
+    fn check_credentials_reports_rejected_credentials() {
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(POST).path("/api/v2/authenticate");
+            then.status(401);
+        });
+
+        let error = client(&server).check_credentials().unwrap_err();
+
+        assert_eq!(
+            error.to_string(),
+            "Xray authentication failed (HTTP 401): check XRAY_CLIENT_ID and XRAY_CLIENT_SECRET"
+        );
     }
 
     #[test]
