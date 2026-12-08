@@ -18,7 +18,7 @@ Assign at least one relevant GitHub label to every issue. Check the repository's
 
 Include an "Affected modules" section. Use the module names in the [architecture document](architecture/architecture.md) and list each affected module when you can identify it. Briefly explain its connection to the issue. Include the affected part of the CLI contract, such as a command, flag, output field or exit code, where relevant.
 
-For example, an ADF table issue might list `src/adf/` for the rendering and `src/jira/issue.rs` if the model needs table attributes. Check the code before treating either as a confirmed cause.
+For example, an ADF table issue might list `src/issue/markdown.rs` for the rendering and `src/issue/model.rs` if the model needs table attributes. Check the code before treating either as a confirmed cause.
 
 If the impact is uncertain, say "Unknown" and describe what needs investigation. If no module is affected, say "None" and state the scope, such as documentation. Do not invent an architectural impact to fill the section.
 
