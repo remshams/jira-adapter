@@ -17,8 +17,9 @@ were hard to find.
 
 ## Decision
 
-Record architecture decisions as short Markdown ADRs in `docs/architecture/adr/`, using Status,
-Date, Context, Decision and Consequences. The [README](README.md) indexes every
+Record architecture decisions as short Markdown ADRs in
+`docs/architecture/adr/`, using Status, Date, Context, Decision and
+Consequences. The [README](README.md) indexes every
 record. Accepted records are immutable apart from typo fixes and superseding
 status notes. A changed decision needs a new record that links the old one;
 partial replacements name the clauses they supersede.
