@@ -71,11 +71,21 @@ feature's internals, but a `pub(crate)` item or `JiraClient` method of one
 feature is still visible to another. Reviews check the rule that features don't
 import each other.
 
-## Consequences
+This partially supersedes four records, only in the clauses that say where code
+lives; all their other decisions remain accepted:
 
-ADRs 0008, 0012 and 0013 name files at their old paths. The ADF renderer is now
-`src/issue/markdown.rs`, the link and comment models are `src/issue/link.rs` and
-`src/issue/comment.rs`, and the search output is `src/search/output.rs`.
+- [ADR 0008](0008-hand-rolled-adf-to-markdown-renderer.md): the renderer lives
+  in `src/issue/markdown.rs`, not `src/adf/markdown.rs`.
+- [ADR 0011](0011-xray-issue-kinds.md): the Jira response types of the issue
+  reference request live in `src/xray/issue_reference.rs`, not `src/jira/`.
+- [ADR 0012](0012-search-paging.md): the page loop, `nextPageToken` and the
+  page type live in `src/search/`, not `src/jira/`. The loop is still a
+  `JiraClient` method and hands `search::output` the collected issues.
+- [ADR 0013](0013-issue-read-links-and-comments.md): the link and comment
+  models live in `src/issue/link.rs` and `src/issue/comment.rs`, not
+  `src/jira/`.
+
+## Consequences
 
 The code of one command sits in one folder, and the module diagram shows the
 dependency rule directly. Requests, models and their tests move out of

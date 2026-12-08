@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Partially superseded by [ADR 0014](0014-organize-code-by-feature.md); all other decisions remain accepted.
 
 ## Date
 
