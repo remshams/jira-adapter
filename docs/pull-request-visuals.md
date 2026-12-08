@@ -37,7 +37,7 @@ Use for file responsibilities or a broad refactor. Keep it shallow.
 
 ```text
 src/
-├── commands.rs     # one application service per command
+├── commands.rs     # one function per command
 ├── jira/           # Jira client and response models
 └── xray/           # Xray client, test run models and output
 ```
