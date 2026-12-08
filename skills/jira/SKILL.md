@@ -9,7 +9,7 @@ Use `jcli` from PATH for every Jira read. If `command -v jcli` fails, stop and r
 
 ## Configuration
 
-Jira commands need `JIRA_BASE_URL`, `JIRA_EMAIL`, and `JIRA_API_TOKEN`. `xray test-runs` also needs `XRAY_BASE_URL`, `XRAY_CLIENT_ID`, and `XRAY_CLIENT_SECRET`. Other commands never read the Xray settings.
+Jira commands need `JIRA_BASE_URL`, `JIRA_EMAIL`, and `JIRA_API_TOKEN`. `xray test-runs` also needs `XRAY_BASE_URL`, `XRAY_CLIENT_ID`, and `XRAY_CLIENT_SECRET`. `doctor` reports on the Xray settings and checks them when any is set. Other commands never read the Xray settings.
 
 jcli resolves each setting separately from three sources, in this order:
 
