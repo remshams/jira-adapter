@@ -51,8 +51,7 @@ flowchart TD
     jcli --x|reports failures| stderr
 ```
 
-The agent runs one command per call and reads its stdout. Jira and Xray own the
-data; jcli sends no request that changes it.
+The agent runs one command per call and reads its stdout.
 
 ## Modules and dependencies
 
@@ -106,23 +105,27 @@ flowchart TD
     comment --> issue
 ```
 
-- `main` declares the commands with clap's derive API. It uses
+- [`main`](../../src/main.rs) declares the commands with clap's derive API. It uses
   `attachment_selection` and the sort options of `xray::test_runs` as clap value
   types, and hands each command to `commands`.
-- `commands` holds one `pub(crate)` function per command plus exit handling. It
-  is the only module that wires the others together.
-- `issue_key` holds `IssueKey`. Its parse error never echoes the input.
-- `config` resolves `Config` for Jira and `XrayConfig` for Xray from the process
+- [`commands`](../../src/commands.rs) holds one `pub(crate)` function per
+  command plus exit handling. It builds the clients and hands their results to
+  the modules that render them.
+- [`issue_key`](../../src/issue_key.rs) holds `IssueKey`. Its parse error never echoes the input.
+- [`config`](../../src/config.rs) resolves `Config` for Jira and `XrayConfig` for Xray from the process
   environment, the `.env` in the working directory and the per-user
   `config.toml`. It owns `SanitizedUrl`, which the `Debug` output of `Config`,
   `XrayConfig` and `XrayClient` uses.
-- `output` holds the shared output rules: escaped pretty JSON and single-line,
+- [`output`](../../src/output.rs) holds the shared output rules: escaped pretty JSON and single-line,
   control-free terminal fields.
-- `jira::client` is the GET-only HTTP client with status mapping, body limits,
+- [`jira::client`](../../src/jira/client.rs) is the GET-only HTTP client with status mapping, body limits,
   JQL error redaction and the search and comment page loops
   ([ADR 0005](adr/0005-read-only-get-only-http-layer.md)).
-- `jira::issue`, `jira::attachment`, `jira::link`, `jira::comment` and
-  `jira::search` are serde models that deserialize only the fields jcli
+- [`jira::issue`](../../src/jira/issue.rs),
+  [`jira::attachment`](../../src/jira/attachment.rs),
+  [`jira::link`](../../src/jira/link.rs),
+  [`jira::comment`](../../src/jira/comment.rs) and
+  [`jira::search`](../../src/jira/search.rs) are serde models that deserialize only the fields jcli
   requests. Jira's names such as `issuetype` and `isLast` stop at their serde
   attributes, and `nextPageToken` never leaves the client. `jira::search` also
   holds `SearchResults`, the issues of all fetched pages with the last page's
@@ -134,28 +137,28 @@ flowchart TD
   display name, created timestamp and ADF body) and `Comments`, the comments of
   all fetched pages with the last page's `total`; Jira's comment author object
   stays private to that file.
-- `xray::client` exchanges the API key for a bearer token and runs the
+- [`xray::client`](../../src/xray/client.rs) exchanges the API key for a bearer token and runs the
   `getTestRuns` GraphQL query with the filter for the issue kind, page by page,
-  and merges the pages into one. `xray::test_runs` holds `XrayIssueKind`, the
+  and merges the pages into one.
+  [`xray::test_runs`](../../src/xray/test_runs.rs) holds `XrayIssueKind`, the
   response models, the sort and the `TestRunsOutput` JSON contract.
-- `adf` translates Jira's Atlassian Document Format (ADF) into Markdown and
+- [`adf`](../../src/adf/markdown.rs) translates Jira's Atlassian Document Format (ADF) into Markdown and
   renders the issue page for `issue read`
   ([ADR 0008](adr/0008-hand-rolled-adf-to-markdown-renderer.md)).
-- `issue_search` maps the collected search results to the `IssueSearchOutput`
+- [`issue_search`](../../src/issue_search.rs) maps the collected search results to the `IssueSearchOutput`
   JSON contract.
-- `attachment_list` maps attachment metadata to the `AttachmentListOutput` JSON
+- [`attachment_list`](../../src/attachment_list.rs) maps attachment metadata to the `AttachmentListOutput` JSON
   contract.
-- `attachment_selection` holds `AttachmentSelection`, the `--name` globs and
+- [`attachment_selection`](../../src/attachment_selection.rs) holds `AttachmentSelection`, the `--name` globs and
   `--id` values, and picks the attachments `list` and `download` work on.
-- `attachments` plans and checks attachment downloads, builds safe file names,
+- [`attachments`](../../src/attachments.rs) plans and checks attachment downloads, builds safe file names,
   and streams and writes each file
   ([ADR 0009](adr/0009-attachment-downloads.md)).
 
 There is no separate domain model between the Jira response and the output. The
 serde models in `src/jira/` and `src/xray/` hold only the requested fields, and
 `adf`, `issue_search`, `attachment_list` and `xray::test_runs` turn them straight
-into the output. That is the only place where Jira's and Xray's field names
-appear outside the serde attributes. There are two exceptions. In
+into the output. There are two exceptions. In
 `xray test-runs`, `XrayIssueKind` turns the type name from `IssueReference` into
 `Test` or `TestExecution`, which picks the Xray filter. In `issue read`,
 `jira::link` turns each Jira link into an `IssueLink` or `RemoteLink` while it
@@ -272,7 +275,7 @@ sequenceDiagram
     Commands->>Selection: select by --name and --id
     Selection-->>Commands: selected attachments
     Commands->>Attachments: plan and download
-    Attachments--xCommands: invalid plan, nothing downloaded, exit 3
+    Attachments--xCommands: invalid plan exits 3, file error exits 4
     loop each selected attachment
         Attachments->>Client: stream content
         Client->>Jira: GET attachment content, redirect=false
@@ -335,9 +338,10 @@ current working directory, then the per-user `config.toml`
 - The TOML file is `$XDG_CONFIG_HOME/jcli/config.toml` when `XDG_CONFIG_HOME` is
   set, non-empty and absolute, otherwise `~/.config/jcli/config.toml` when `HOME`
   is absolute. There is no system-wide file. Unknown keys are an error.
-- A value that is present in a higher source wins even when it is blank or, in the
-  environment, not valid Unicode. That setting then fails as `configuration value <NAME> is set
-  but empty`; it never falls through to a lower source. Only an absent value falls
+- A value that is present in a higher source wins even when it is blank or, in
+  the environment, not valid Unicode. That setting then fails as
+  `configuration value <NAME> is set but empty`; it never falls through to a
+  lower source. Only an absent value falls
   through, and a setting absent everywhere fails as `missing configuration value
   <NAME>`.
 - Both files are read on every load, so an unreadable or malformed file fails the
