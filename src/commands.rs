@@ -2,9 +2,7 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 
 use crate::adf;
-use crate::attachment_list::AttachmentListOutput;
-use crate::attachment_selection::AttachmentSelection;
-use crate::attachments;
+use crate::attachments::{self, AttachmentListOutput, AttachmentSelection};
 use crate::config;
 use crate::issue_key::IssueKey;
 use crate::jira::client::JiraClient;
