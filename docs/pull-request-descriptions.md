@@ -18,7 +18,7 @@ Read the [pull request visuals guide](pull-request-visuals.md) for an example of
 
 ## Architecture impact
 
-Use the module names in the [architecture document](architecture.md). Include a table with one row for each affected module. Describe changes to its responsibilities, dependencies, contracts, or communication with other modules. Include affected parts of the CLI contract, such as output fields or exit codes, where relevant.
+Use the module names in the [architecture document](architecture/architecture.md). Include a table with one row for each affected module. Describe changes to its responsibilities, dependencies, contracts, or communication with other modules. Include affected parts of the CLI contract, such as output fields or exit codes, where relevant.
 
 The following rows illustrate a hypothetical search output change.
 
@@ -78,7 +78,7 @@ When you open a PR, decide whether a maintainer has to review it before it merge
 Add the label when any of these apply:
 
 - The risk is `medium` or `high`.
-- jcli sends a request it did not send before that could change data: a non-GET request to Jira, or an Xray request other than the API key exchange and read-only GraphQL queries. This ends the read-only design in [ADR 0005](adr/0005-read-only-get-only-http-layer.md).
+- jcli sends a request it did not send before that could change data: a non-GET request to Jira, or an Xray request other than the API key exchange and read-only GraphQL queries. This ends the read-only design in [ADR 0005](architecture/adr/0005-read-only-get-only-http-layer.md).
 - The PR changes the CLI contract: commands, flags, the Markdown or JSON output shape, or exit codes.
 - The PR touches authentication, tokens, configuration sources or the redaction of credentials.
 - The PR changes dependencies, CI, the quality gates or the pre-commit hook.
