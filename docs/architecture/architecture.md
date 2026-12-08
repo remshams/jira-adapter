@@ -1,8 +1,9 @@
 # jcli architecture
 
 jcli is a small Rust CLI that reads Jira Cloud for coding agents. It prints an
-issue as Markdown, searches issues with JQL, downloads an issue's attachments and
-lists the test runs Xray Cloud stores for a Test or Test Execution issue. It never
+issue as Markdown, searches issues with JQL, downloads an issue's attachments,
+lists the test runs Xray Cloud stores for a Test or Test Execution issue and
+diagnoses its own configuration with `jcli doctor`. It never
 changes data in Jira or Xray ([ADR 0005](adr/0005-read-only-get-only-http-layer.md)).
 The binary is built with the stable toolchain and blocking reqwest, without an
 async runtime ([ADR 0002](adr/0002-build-jcli-as-a-single-rust-binary.md)), and
@@ -46,7 +47,7 @@ flowchart TD
     agent -->|runs commands, reads Markdown or JSON| jcli
     jcli -->|reads settings| config
     jcli -->|reads issues, searches, downloads attachments| jira
-    jcli -->|reads test runs| xray
+    jcli -->|reads test runs, checks the API key| xray
     jcli -->|writes downloaded attachments| files
     jcli --x|reports failures| stderr
 ```
@@ -71,15 +72,18 @@ flowchart TD
     search["search<br>src/search/<br>Runs a JQL search page by page"]:::module
     attachments["attachments<br>src/attachments/<br>Lists, selects and downloads attachments"]:::module
     xray["xray<br>src/xray/<br>Lists the test runs of a Test or Test Execution"]:::module
+    doctor["doctor<br>src/doctor.rs<br>Renders the configuration report"]:::module
     jira["jira<br>src/jira/<br>GET-only Jira transport and shared models"]:::module
     shared["Shared<br>config, issue_key, output"]:::group
     main --> commands & attachments & xray
-    commands --> issue & search & attachments & xray & jira & shared
+    commands --> issue & search & attachments & xray & doctor & jira & shared
+    doctor --> shared
     issue & search & attachments & xray --> jira & shared
     jira --> shared
 ```
 
-Features depend on `jira` and the shared modules, never on each other. Only
+Features depend on `jira` and the shared modules, never on each other.
+`doctor` needs only `config`. Only
 `main` and `commands` use more than one feature. `jira`, `config`, `issue_key`
 and `output` depend on no feature, and `config`, `issue_key` and `output` import
 no other jcli module.
@@ -121,7 +125,12 @@ check that features don't import each other.
   token and runs the `getTestRuns` GraphQL query with the filter for the issue
   kind, page by page, and merges the pages into one. `test_runs.rs` holds
   `XrayIssueKind`, the response models, the sort and the `TestRunsOutput` JSON
-  contract.
+  contract. `XrayClient::check_credentials` runs only the token exchange, for
+  `jcli doctor`.
+- [`doctor`](../../src/doctor.rs) renders the `jcli doctor` report. It is a
+  feature in one file: `DoctorReport`, the text it prints, and `Check`, one
+  service's check result with its exit code. `commands` runs the Jira and Xray
+  checks, because they use the `jira` transport and the `xray` feature.
 
 ### Shared modules
 
@@ -147,10 +156,13 @@ check that features don't import each other.
   attachment count in `issue read` both deserialize.
 - [`issue_key`](../../src/issue_key.rs) holds `IssueKey`. Its parse error never
   echoes the input.
-- [`config`](../../src/config.rs) resolves `Config` for Jira and `XrayConfig`
-  for Xray from the process environment, the `.env` in the working directory
-  and the per-user `config.toml`. It owns `SanitizedUrl`, which the `Debug`
-  output of `Config`, `XrayConfig` and `XrayClient` uses.
+- [`config`](../../src/config.rs) reads `Sources` once: the process
+  environment, the `.env` in the working directory and the per-user
+  `config.toml`. `Config` for Jira and `XrayConfig` for Xray resolve from it.
+  `Sources` also reports which source sets a setting (`SettingState`) without
+  exposing the value, and names the files for messages. `config` owns
+  `SanitizedUrl`, which the `Debug` output of `Config`, `XrayConfig` and
+  `XrayClient` uses.
 - [`output`](../../src/output.rs) holds the shared output rules: escaped pretty
   JSON and single-line, control-free terminal fields.
 
@@ -175,15 +187,22 @@ in `commands` then runs the same steps in order:
 
 1. Parse the issue key, if the command takes one. A malformed key exits 1 before
    jcli loads configuration.
-2. Load the configuration. `xray test-runs` also loads the Xray configuration
-   before it sends any request, so a missing Xray setting fails without network
-   traffic.
+2. Load the configuration. `xray test-runs` reads the sources once and resolves
+   the Jira and the Xray configuration before it sends any request, so a missing
+   Xray setting fails without network traffic.
 3. Build the client and send the requests.
 4. Render the complete result and write it to stdout in one call, then exit 0.
 
 Every command function ends the process itself and returns `!`. A failure at any
 step prints `error: <message>` on stderr and exits with the step's code. stdout
-stays empty on failure.
+stays empty on failure, except for `jcli doctor`, which prints its report and then
+fails ([ADR 0016](adr/0016-configuration-diagnosis.md)).
+
+`doctor` reads the sources once, checks Jira with the `whoami` request when the
+Jira settings are complete, then checks Xray with the token exchange when any
+Xray setting is present. `doctor` renders the report from the sources and both
+check results. The first failed check, Jira before Xray, sets the exit code: 2
+for a configuration error, 3 for a failed request.
 
 ```mermaid
 ---
@@ -230,7 +249,7 @@ sequenceDiagram
     participant Transport as jira
     participant Jira as Jira Cloud
     participant Xray as Xray Cloud
-    Agent->>Commands: xray test-runs ABC-7 --json
+    Agent->>Commands: xray test-runs ABC-7
     Commands->>XrayFeature: issue reference
     XrayFeature->>Transport: authenticated GET
     Transport->>Jira: GET issue?fields=issuetype
@@ -289,11 +308,17 @@ exits 4 on other platforms. `issue attachments list` runs on every platform.
 | Command | Output on stdout |
 | --- | --- |
 | `jcli issue read <KEY> [--comments]` | The issue as Markdown, with its issue links and remote links, and with `--comments` up to 1000 comments |
-| `jcli issue search --jql <JQL> --json [--limit N]` | Up to N matching issues as JSON, fetched page by page |
-| `jcli issue attachments list <KEY> --json [--name GLOB]... [--id ID]...` | The issue's attachment metadata as JSON |
+| `jcli issue search --jql <JQL> [--json] [--limit N]` | Up to N matching issues as JSON, fetched page by page |
+| `jcli issue attachments list <KEY> [--json] [--name GLOB]... [--id ID]...` | The issue's attachment metadata as JSON |
 | `jcli issue attachments download <KEY> [--out DIR] [--name GLOB]... [--id ID]...` | A Markdown list of the downloaded files |
-| `jcli xray test-runs <KEY> --json [--status S]... [--sort started-on] [--direction asc\|desc] [--details] [--limit N]` | Up to N test runs of a Test or Test Execution issue as JSON, fetched page by page |
+| `jcli xray test-runs <KEY> [--json] [--status S]... [--sort started-on] [--direction asc\|desc] [--details] [--limit N]` | Up to N test runs of a Test or Test Execution issue as JSON, fetched page by page |
 | `jcli whoami` | The account the credentials belong to, on one line |
+| `jcli doctor` | The source of each setting and the result of the Jira and Xray credential checks, as text |
+
+The JSON commands always print JSON; `--json` is accepted for compatibility.
+`jcli issue attachments <KEY>` without a subcommand is
+`issue attachments list <KEY>`, and `issue get` and `issue view` are hidden
+aliases of `issue read` ([ADR 0015](adr/0015-command-forms-agents-guess.md)).
 
 `<KEY>` is a canonical issue key such as `ABC-123`: a project part of 2 to 10
 uppercase ASCII letters or digits that starts with a letter, a hyphen, and a
@@ -312,7 +337,8 @@ positive number without leading zeros. URLs and bare numbers are rejected.
 ## Configuration
 
 jcli reads six settings. The Jira settings are required by every command, the
-Xray settings only by `xray test-runs`.
+Xray settings only by `xray test-runs`. `doctor` reports on all six without
+requiring any.
 
 | Environment variable | `config.toml` key |
 | --- | --- |
@@ -339,11 +365,17 @@ current working directory, then the per-user `config.toml`
   `configuration value <NAME> is set but empty`; it never falls through to a
   lower source. Only an absent value falls
   through, and a setting absent everywhere fails as `missing configuration value
-  <NAME>`.
+  <NAME> (checked environment, ./.env, ~/.config/jcli/config.toml)`. The user file
+  part is left out when neither `XDG_CONFIG_HOME` nor `HOME` is an absolute path.
 - Both files are read on every load, so an unreadable or malformed file fails the
   command even when the environment supplies every setting. A `.env` or TOML file
-  that is not valid UTF-8 fails as a whole. File errors are generic and never show
-  the file's contents.
+  that is not valid UTF-8 fails as a whole. File errors read `configuration file
+  <file> is malformed` or `configuration file <file> cannot be read` and never
+  show the file's contents.
+- Messages name the `.env` as `./.env` and the user file with an absolute home
+  directory shortened to `~`, so error lines don't show the project path or the
+  user name. A `XDG_CONFIG_HOME` outside the home directory stays absolute
+  ([ADR 0016](adr/0016-configuration-diagnosis.md)).
 - A base URL only has to parse as a URL. jcli appends a trailing slash so API
   paths join onto any path prefix, and drops the query and fragment when it
   builds request URLs.
@@ -375,6 +407,7 @@ timeout: a large video keeps downloading while data arrives.
 | Command | Request |
 | --- | --- |
 | `whoami` | `GET rest/api/3/myself` |
+| `doctor` | `GET rest/api/3/myself`, only when the Jira settings are complete and valid |
 | `issue read` | `GET rest/api/3/issue/{key}?fields=summary,issuetype,status,assignee,reporter,labels,created,description,attachment,issuelinks`, then `GET rest/api/3/issue/{key}/remotelink`; with `--comments` then `GET rest/api/3/issue/{key}/comment?startAt=N&maxResults=N&orderBy=created` per page |
 | `issue search` | `GET rest/api/3/search/jql?jql=...&maxResults=N&fields=summary,status,issuetype,created,updated,labels`, then the same request with `&nextPageToken=...` per further page |
 | `issue attachments list` | `GET rest/api/3/issue/{key}?fields=attachment` |
@@ -421,7 +454,8 @@ message the error falls back to the generic HTTP 400.
 
 Xray Cloud authenticates and queries over POST, so `XrayClient` cannot be GET-only.
 It sends one authentication request and one or more GraphQL requests per
-`xray test-runs` call, and none of them changes Xray data:
+`xray test-runs` call, and none of them changes Xray data. `jcli doctor` sends only
+the authentication request, when the Xray settings are complete and valid:
 
 1. `POST api/v2/authenticate` with the client ID and secret. Xray answers with a
    bearer token as a bare JSON string, read up to 64 KiB. The token lives only
@@ -560,6 +594,32 @@ or the filters match none. In the second case it creates no directory.
 `whoami` prints `<display name> <<email>> (<account ID>)` with placeholders for
 missing values.
 
+`doctor` prints plain text, not a stable machine format ([ADR 0016](adr/0016-configuration-diagnosis.md)):
+
+```text
+Working directory: /abs/path/to/cwd
+./.env: found
+~/.config/jcli/config.toml: not found
+
+JIRA_BASE_URL: environment
+JIRA_EMAIL: ./.env
+JIRA_API_TOKEN: ./.env (empty)
+XRAY_BASE_URL: missing
+XRAY_CLIENT_ID: missing
+XRAY_CLIENT_SECRET: missing
+
+Jira: configuration value JIRA_API_TOKEN is set but empty
+Xray: not configured
+```
+
+Each setting line names its source, adds `(empty)` for a blank value, or says
+`missing`; it never shows the value. When neither `XDG_CONFIG_HOME` nor `HOME` is
+an absolute path, the user file line reads `User configuration file: none
+(neither XDG_CONFIG_HOME nor HOME is an absolute path)`. A service line says
+`credentials accepted`, `not configured` (Xray only, when all three Xray settings
+are missing), or the configuration or request error. The first failure is
+repeated on stderr as `error: Jira: ...` or `error: Xray: ...`.
+
 ## Attachment selection
 
 `list` and `download` accept `--name <GLOB>` and `--id <ID>`, each repeatable
@@ -599,8 +659,9 @@ empty ([ADR 0009](adr/0009-attachment-downloads.md)).
 ## Credentials
 
 Credentials never reach output. `Config`, `XrayConfig` and `XrayClient` implement
-`Debug` by hand and print only a URL without user info, query or fragment. Error
-messages name settings, not values. The only Jira text that reaches an error is the
+`Debug` by hand and print only a URL without user info, query or fragment.
+`Sources` has no `Debug` implementation. Error messages and the doctor report
+name settings and sources, not values. The only Jira text that reaches an error is the
 JQL error described above, with credentials redacted. Xray GraphQL messages are
 dropped.
 
