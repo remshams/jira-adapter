@@ -59,3 +59,25 @@ fn an_unreadable_dot_env_is_named() {
         "error: configuration file ./.env cannot be read\n"
     );
 }
+
+#[test]
+fn an_empty_home_does_not_shorten_the_user_file_path() {
+    let work = tempfile::tempdir().unwrap();
+    let config_home = tempfile::tempdir().unwrap();
+    let config_home = config_home.path().to_str().unwrap();
+
+    let output = jcli_in(
+        work.path(),
+        &["whoami"],
+        &[("HOME", ""), ("XDG_CONFIG_HOME", config_home)],
+    );
+
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        format!(
+            "error: missing configuration value JIRA_BASE_URL \
+             (checked environment, ./.env, {config_home}/jcli/config.toml)\n"
+        )
+    );
+}
