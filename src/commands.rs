@@ -143,13 +143,10 @@ pub(crate) fn doctor() -> ! {
         jira: check_jira(&sources),
         xray: check_xray(&sources),
     };
-    let rendered = report.render();
+    print_stdout(&report.render());
     match report.failure() {
-        None => write_stdout(&rendered),
-        Some((code, message)) => {
-            print_stdout(&rendered);
-            exit(code, message)
-        }
+        None => std::process::exit(0),
+        Some((code, message)) => exit(code, message),
     }
 }
 
