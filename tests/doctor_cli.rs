@@ -357,3 +357,59 @@ fn the_user_file_outside_home_keeps_its_absolute_path() {
         stdout(&output)
     );
 }
+
+fn xray_env(server: &MockServer) -> [(&'static str, String); 3] {
+    [
+        ("XRAY_BASE_URL", server.base_url()),
+        ("XRAY_CLIENT_ID", XRAY_CLIENT_ID.to_owned()),
+        ("XRAY_CLIENT_SECRET", XRAY_CLIENT_SECRET.to_owned()),
+    ]
+}
+
+#[test]
+fn a_jira_failure_wins_over_an_xray_failure() {
+    let setup = Setup::new();
+    let server = MockServer::start();
+    let myself = myself(&server, 401);
+    let auth = xray_auth(&server, 401);
+    let mut env = jira_env(&server);
+    env.extend(xray_env(&server));
+
+    let output = setup.doctor(&refs(&env));
+
+    myself.assert_calls(1);
+    auth.assert_calls(1);
+    assert_eq!(output.status.code(), Some(3));
+    let jira = "Jira: authentication failed (401): check JIRA_EMAIL and JIRA_API_TOKEN";
+    let xray = "Xray: Xray authentication failed (HTTP 401): \
+                check XRAY_CLIENT_ID and XRAY_CLIENT_SECRET";
+    assert!(
+        stdout(&output).ends_with(&format!("{jira}\n{xray}\n")),
+        "stdout: {}",
+        stdout(&output)
+    );
+    assert_eq!(stderr(&output), format!("error: {jira}\n"));
+}
+
+#[test]
+fn a_jira_configuration_error_still_checks_xray() {
+    let setup = Setup::new();
+    let server = MockServer::start();
+    let myself = myself(&server, 200);
+    let auth = xray_auth(&server, 200);
+    let env = xray_env(&server);
+
+    let output = setup.doctor(&refs(&env));
+
+    myself.assert_calls(0);
+    auth.assert_calls(1);
+    assert_eq!(output.status.code(), Some(2));
+    let jira = "Jira: missing configuration value JIRA_BASE_URL \
+                (checked environment, ./.env, ~/.config/jcli/config.toml)";
+    assert!(
+        stdout(&output).ends_with(&format!("{jira}\nXray: credentials accepted\n")),
+        "stdout: {}",
+        stdout(&output)
+    );
+    assert_eq!(stderr(&output), format!("error: {jira}\n"));
+}
