@@ -15,7 +15,7 @@ use globset::GlobMatcher;
 
 use crate::attachments::AttachmentSelection;
 
-use crate::xray::test_runs::{TestRunSortDirection, TestRunSortField};
+use crate::xray::{TestRunSortDirection, TestRunSortField};
 
 #[derive(Parser)]
 #[command(name = "jcli", version, about = "Read-only Jira Cloud CLI")]

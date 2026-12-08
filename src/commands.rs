@@ -8,9 +8,8 @@ use crate::issue_key::IssueKey;
 use crate::jira::client::JiraClient;
 use crate::output::terminal_field;
 use crate::search::IssueSearchOutput;
-use crate::xray::client::XrayClient;
-use crate::xray::test_runs::{
-    TestRunSortDirection, TestRunSortField, TestRunsOutput, XrayIssueKind, sort_page,
+use crate::xray::{
+    TestRunSortDirection, TestRunSortField, TestRunsOutput, XrayClient, XrayIssueKind, sort_page,
 };
 
 pub(crate) fn read_issue(value: &str, with_comments: bool) -> ! {
