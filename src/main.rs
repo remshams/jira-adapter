@@ -1,6 +1,4 @@
 mod adf;
-mod attachment_list;
-mod attachment_selection;
 mod attachments;
 mod commands;
 mod config;
@@ -15,7 +13,7 @@ use std::path::PathBuf;
 use clap::{Args, Parser, Subcommand};
 use globset::GlobMatcher;
 
-use crate::attachment_selection::AttachmentSelection;
+use crate::attachments::AttachmentSelection;
 
 use crate::xray::test_runs::{TestRunSortDirection, TestRunSortField};
 
@@ -108,7 +106,7 @@ struct AttachmentFilters {
     #[arg(
         long = "name",
         value_name = "GLOB",
-        value_parser = attachment_selection::parse_name_pattern
+        value_parser = attachments::parse_name_pattern
     )]
     names: Vec<GlobMatcher>,
     /// Select the attachment with this ID. Repeat for several.
