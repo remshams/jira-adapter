@@ -132,17 +132,19 @@ check that features don't import each other.
   command plus exit handling. It builds the clients and hands their results to
   the feature that renders them.
 - [`jira`](../../src/jira/mod.rs) is the Jira transport. `client.rs` holds the
-  GET-only `JiraClient` with its redirect policies and timeouts, endpoint URLs
-  built from the base URL, status mapping, body limits, the error collection
-  reader that redacts credentials, `JiraClientError` and `myself` for `whoami`
-  ([ADR 0005](adr/0005-read-only-get-only-http-layer.md)). Features add their
-  requests to `JiraClient` in their own `impl` blocks, built from these
-  `pub(crate)` methods; the client's fields stay private, so a feature can only
-  send authenticated GETs. A feature that reads an error body itself uses the
-  error collection reader, which redacts credentials; reviews check that. `account.rs` and `attachment.rs` hold `Account` and
-  `Attachment`, the models more than one feature reads: `whoami` and the
-  issue's assignee and reporter, and the attachment commands and the attachment
-  count in `issue read`.
+  GET-only `JiraClient` with its redirect policies and timeouts, status mapping,
+  body limits, the error collection reader that redacts credentials,
+  `JiraClientError` and `myself` for `whoami` ([ADR
+  0005](adr/0005-read-only-get-only-http-layer.md)). Features add their requests
+  to `JiraClient` in their own `impl` blocks. They pass path segments and query
+  pairs to the transport's `pub(crate)` GET methods, which build every URL below
+  the configured base URL; the client's fields and its URL builder stay private,
+  so a feature can only send authenticated GETs to the configured origin. A
+  feature that reads an error body itself uses the error collection reader,
+  which redacts credentials; reviews check that. `account.rs` holds `Account`,
+  which `myself` returns and `issue` reads for the assignee and reporter.
+  `attachment.rs` holds `Attachment`, which the attachment commands and the
+  attachment count in `issue read` both deserialize.
 - [`issue_key`](../../src/issue_key.rs) holds `IssueKey`. Its parse error never
   echoes the input.
 - [`config`](../../src/config.rs) resolves `Config` for Jira and `XrayConfig`
