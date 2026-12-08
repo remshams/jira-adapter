@@ -46,20 +46,10 @@ impl DoctorReport<'_> {
         let sources = self.sources;
         let mut report = format!("Working directory: {}\n", self.working_directory);
         report.push_str(&file_line(DOT_ENV_LABEL, sources.has_dot_env()));
-        report.push_str(&match sources.user_file_label() {
-            Some(label) => file_line(label, sources.has_user_file()),
-            None => "User configuration file: none \
-                     (neither XDG_CONFIG_HOME nor HOME is an absolute path)\n"
-                .to_owned(),
-        });
+        report.push_str(&user_file_line(sources));
         report.push('\n');
         for name in JIRA_VARS.iter().chain(&XRAY_VARS) {
-            let state = match sources.setting(name) {
-                SettingState::Set(source) => sources.source_label(source).to_owned(),
-                SettingState::Empty(source) => format!("{} (empty)", sources.source_label(source)),
-                SettingState::Missing => "missing".to_owned(),
-            };
-            report.push_str(&format!("{name}: {state}\n"));
+            report.push_str(&setting_line(sources, name));
         }
         report.push_str(&format!("\nJira: {}\n", self.jira.status()));
         report.push_str(&format!("Xray: {}\n", self.xray.status()));
@@ -77,6 +67,26 @@ impl DoctorReport<'_> {
                     .map(|code| (code, format!("{service}: {}", check.status())))
             })
     }
+}
+
+fn user_file_line(sources: &Sources) -> String {
+    match sources.user_file_label() {
+        Some(label) => file_line(label, sources.has_user_file()),
+        None => "User configuration file: none \
+                 (neither XDG_CONFIG_HOME nor HOME is an absolute path)\n"
+            .to_owned(),
+    }
+}
+
+/// One setting's source, `(empty)` for a blank value, or `missing`. Never
+/// its value.
+fn setting_line(sources: &Sources, name: &str) -> String {
+    let state = match sources.setting(name) {
+        SettingState::Set(source) => sources.source_label(source).to_owned(),
+        SettingState::Empty(source) => format!("{} (empty)", sources.source_label(source)),
+        SettingState::Missing => "missing".to_owned(),
+    };
+    format!("{name}: {state}\n")
 }
 
 fn file_line(label: &str, found: bool) -> String {
