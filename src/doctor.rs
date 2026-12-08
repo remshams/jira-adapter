@@ -5,7 +5,6 @@
 use crate::config::{DOT_ENV_LABEL, JIRA_VARS, SettingState, Sources, XRAY_VARS};
 
 /// The outcome of checking one service.
-#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Check {
     /// The service accepted the credentials.
     Passed,
