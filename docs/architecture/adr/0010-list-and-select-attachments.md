@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Partially superseded by [ADR 0015](0015-command-forms-agents-guess.md); all other decisions remain accepted.
 
 ## Date
 

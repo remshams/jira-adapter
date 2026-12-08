@@ -39,11 +39,13 @@ was first built; their Date is the date they were recorded.
 | [0004](0004-quality-gates.md) | Gate changes with Rust tooling, mutants and CRAP | Accepted |
 | [0005](0005-read-only-get-only-http-layer.md) | Read-only, GET-only Jira client | Accepted |
 | [0006](0006-configuration-sources-and-precedence.md) | Configuration sources and precedence | Accepted |
-| [0007](0007-output-for-agents.md) | Output for agents | Partially superseded by [ADR 0010](0010-list-and-select-attachments.md) |
+| [0007](0007-output-for-agents.md) | Output for agents | Partially superseded by [ADR 0010](0010-list-and-select-attachments.md), [ADR 0015](0015-command-forms-agents-guess.md) and [ADR 0016](0016-configuration-diagnosis.md) |
 | [0008](0008-hand-rolled-adf-to-markdown-renderer.md) | Hand-rolled ADF-to-Markdown renderer | Partially superseded by [ADR 0014](0014-organize-code-by-feature.md) |
 | [0009](0009-attachment-downloads.md) | Stream attachments into verified, atomically replaced files | Partially superseded by [ADR 0010](0010-list-and-select-attachments.md) |
-| [0010](0010-list-and-select-attachments.md) | List attachments and select which ones to download | Accepted |
+| [0010](0010-list-and-select-attachments.md) | List attachments and select which ones to download | Partially superseded by [ADR 0015](0015-command-forms-agents-guess.md) |
 | [0011](0011-xray-issue-kinds.md) | Xray issue kinds and paging for test runs | Partially superseded by [ADR 0014](0014-organize-code-by-feature.md) |
 | [0012](0012-search-paging.md) | Page issue search up to 1000 issues | Partially superseded by [ADR 0014](0014-organize-code-by-feature.md) |
 | [0013](0013-issue-read-links-and-comments.md) | Issue links and comments in issue read | Partially superseded by [ADR 0014](0014-organize-code-by-feature.md) |
 | [0014](0014-organize-code-by-feature.md) | Organize code by feature | Accepted |
+| [0015](0015-command-forms-agents-guess.md) | Accept the command forms agents guess | Proposed |
+| [0016](0016-configuration-diagnosis.md) | Diagnose the configuration with jcli doctor | Proposed |
