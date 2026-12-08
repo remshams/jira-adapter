@@ -36,22 +36,25 @@ machine-specific paths.
 
 ## Domain language
 
-Describe architecture in Domain-Driven Design terms. This applies to docs,
-issues, PR descriptions and explanations of the code.
+Use a small subset of domain-driven design. Jira and Xray own the real domain;
+jcli only reads it.
 
 - Use the project's ubiquitous language: the words the domain uses, such as
-  `issue` and `attachment`. Use the same word in code, docs and conversation,
-  and don't switch between synonyms for one concept.
-- Name the parts of the model by their DDD role. An entity keeps its identity as
-  its data changes. A value object is defined by its values and is immutable. An
-  aggregate is a cluster of objects that changes only through its root.
-- Call stateless domain logic that belongs to no single type a domain service,
-  and code that runs one use case an application service.
-- Call the boundary within which one model and its language stay consistent a
-  bounded context. Code that maps the Jira REST API to that model is an
-  anti-corruption layer; keep Jira response types out of the rest of the code.
-- Use these terms to describe the code that exists. Don't add layers, interfaces
-  or folders just to match a DDD pattern; keeping the project small still wins.
+  `issue` and `attachment`. Use the same word in code, docs, output and
+  conversation, and don't switch between synonyms for one concept.
+- Organise code by feature, such as reading an issue, searching or attachments,
+  not by layer or by external system. Code that several features share stays in
+  shared modules.
+- Parse an identifier once, where it enters the tool, into a type that only holds
+  valid values, as `IssueKey` and `AttachmentSelection` do. Pass that type on
+  instead of the raw string.
+- Give a closed set of known states its own type, such as `XrayIssueKind` or the
+  test run sort options, instead of strings or booleans.
+- The serde response models, which hold only the requested fields, are the
+  model. Don't add entities, aggregates, repositories, domain events or a
+  mapping layer between the Jira or Xray response and the output. Don't add
+  layers, interfaces or folders just to match a pattern; keeping the project
+  small wins.
 
 ## Development
 
