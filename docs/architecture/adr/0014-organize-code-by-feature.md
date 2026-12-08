@@ -40,7 +40,9 @@ Jira transport in `src/jira/`. The Jira transport keeps what ADR 0005 and the
 request rules need for every request: the GET-only `JiraClient`, its redirect
 policies and timeouts, endpoint URLs built from the base URL, status mapping,
 body limits, the error collection reader that redacts credentials, and
-`JiraClientError`. It also keeps the response models that more than one feature
+`JiraClientError`. The error type stays shared, including the variants only one
+feature returns, such as `InvalidJql`, so commands map every Jira failure the
+same way. It also keeps the response models that more than one feature
 reads: `Account` (`whoami` and the issue's assignee and reporter) and
 `Attachment` (the attachment commands and the attachment count in `issue read`).
 `whoami` is a credentials check of the transport, so `myself` stays in the
@@ -48,8 +50,10 @@ shared client instead of becoming a feature.
 
 Each feature adds its requests as methods of `JiraClient` in its own
 `impl JiraClient` block, built only from the transport's `pub(crate)` methods.
-The client's fields stay private to `src/jira/`, so a feature cannot send a
-request other than an authenticated GET.
+The client's fields stay private to `jira::client`, so a feature cannot send a
+request other than an authenticated GET. A feature that reads an error body
+itself must use the transport's error collection reader, which redacts
+credentials; reviews check that, as they check the dependency rule below.
 
 Allowed dependencies:
 
@@ -65,6 +69,10 @@ feature is still visible to another. Reviews check the rule that features don't
 import each other.
 
 ## Consequences
+
+ADRs 0008, 0012 and 0013 name files at their old paths. The ADF renderer is now
+`src/issue/markdown.rs`, the link and comment models are `src/issue/link.rs` and
+`src/issue/comment.rs`, and the search output is `src/search/output.rs`.
 
 The code of one command sits in one folder, and the module diagram shows the
 dependency rule directly. Requests, models and their tests move out of
