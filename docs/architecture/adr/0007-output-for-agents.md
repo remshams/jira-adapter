@@ -2,7 +2,7 @@
 
 ## Status
 
-Partially superseded by [ADR 0010](0010-list-and-select-attachments.md); all other decisions remain accepted.
+Partially superseded by [ADR 0010](0010-list-and-select-attachments.md), [ADR 0015](0015-command-forms-agents-guess.md) and [ADR 0016](0016-configuration-diagnosis.md); all other decisions remain accepted.
 
 ## Date
 
