@@ -78,10 +78,12 @@ pub(crate) fn xray_test_runs(
     limit: u32,
 ) -> ! {
     let issue_key = parse_issue_key(value);
-    // Both configuration sets are loaded before any request so a missing
-    // setting fails without touching the network.
-    let config = load_config();
-    let xray_config = or_exit(config::XrayConfig::load(), 2);
+    // Both configuration sets are resolved from one read of the sources
+    // before any request, so a missing setting fails without touching the
+    // network.
+    let sources = or_exit(config::Sources::load(), 2);
+    let config = or_exit(config::Config::from_sources(&sources), 2);
+    let xray_config = or_exit(config::XrayConfig::from_sources(&sources), 2);
     let jira_client = or_exit(JiraClient::new(&config), 3);
     let issue = or_exit(jira_client.issue_reference(&issue_key), 3);
     // The issue type picks the Xray filter. Any other type fails here,
@@ -145,9 +147,7 @@ pub(crate) fn doctor() -> ! {
     match report.failure() {
         None => write_stdout(&rendered),
         Some((code, message)) => {
-            if let Err(error) = io::stdout().write_all(rendered.as_bytes()) {
-                exit(4, error);
-            }
+            print_stdout(&rendered);
             exit(code, message)
         }
     }
@@ -200,10 +200,15 @@ fn load_config() -> config::Config {
 }
 
 fn write_stdout(output: &str) -> ! {
+    print_stdout(output);
+    std::process::exit(0);
+}
+
+/// Writes `output` to stdout in one call, or exits 4 when that fails.
+fn print_stdout(output: &str) {
     if let Err(error) = io::stdout().write_all(output.as_bytes()) {
         exit(4, error);
     }
-    std::process::exit(0);
 }
 
 fn or_exit<T>(result: Result<T, impl std::fmt::Display>, code: i32) -> T {
