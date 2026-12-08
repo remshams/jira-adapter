@@ -29,7 +29,8 @@ can show the local user name and the client or project a checkout belongs to.
 Configuration errors name where jcli looked, with short paths:
 
 - `missing configuration value <NAME> (checked environment, ./.env, <user file>)`.
-  The user file part is left out when jcli has no usable home directory.
+  The user file part is left out when neither `XDG_CONFIG_HOME` nor `HOME` is an
+  absolute path.
 - `configuration file <file> is malformed` and
   `configuration file <file> cannot be read`. A `.env` that dotenvy can't parse
   is malformed too; the separate `the project .env file is invalid` message is
