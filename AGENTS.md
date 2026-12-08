@@ -1,8 +1,8 @@
 # AGENTS.md
 
 jcli is a read-only Rust CLI that coding agents use to read Jira Cloud. It prints
-issues as Markdown, searches issues with JQL, downloads attachments and lists Xray
-test runs.
+issues as Markdown, searches issues with JQL, downloads attachments, lists Xray
+test runs and diagnoses its own configuration with `jcli doctor`.
 
 Install it with `cargo install --path <checkout>`, which puts the `jcli` binary in
 `~/.cargo/bin`. Configure it with environment variables, a `.env` file in the
