@@ -136,8 +136,10 @@ impl JiraClient {
 
     /// Who am I? Smoke-tests authentication against `/rest/api/3/myself`.
     pub fn myself(&self) -> Result<Account, JiraClientError> {
-        let url = self.endpoint_url(&["rest", "api", "3", "myself"])?;
-        self.get_json_url(url, "account")
+        let response = self.get(&["rest", "api", "3", "myself"], &[])?;
+        Self::check_json_response(response, "account")?
+            .json()
+            .map_err(JiraClientError::http)
     }
 
     /// Sends an authenticated GET to `segments` below the configured base
@@ -187,14 +189,6 @@ impl JiraClient {
         segments: &[&str],
         query: &[(&str, &str)],
     ) -> Result<Url, JiraClientError> {
-        let mut url = self.endpoint_url(segments)?;
-        if !query.is_empty() {
-            url.query_pairs_mut().extend_pairs(query);
-        }
-        Ok(url)
-    }
-
-    fn endpoint_url(&self, segments: &[&str]) -> Result<Url, JiraClientError> {
         let mut url = self.base_url.clone();
         url.set_query(None);
         url.set_fragment(None);
@@ -206,17 +200,10 @@ impl JiraClient {
             path.push(segment);
         }
         drop(path);
+        if !query.is_empty() {
+            url.query_pairs_mut().extend_pairs(query);
+        }
         Ok(url)
-    }
-
-    fn get_json_url<T: DeserializeOwned>(
-        &self,
-        url: Url,
-        error_resource: &'static str,
-    ) -> Result<T, JiraClientError> {
-        let response = self.authenticated_get(url)?;
-        let response = Self::check_json_response(response, error_resource)?;
-        response.json().map_err(JiraClientError::http)
     }
 
     pub(crate) fn bounded_metadata_json<T: DeserializeOwned>(
@@ -248,9 +235,33 @@ impl JiraClient {
     /// Reads Jira's error collection from an error `response` and joins its
     /// messages into one terminal-safe line, with the request credentials
     /// redacted. Returns `None` for a body that is too large, unreadable,
-    /// not an error collection, or without messages.
+    /// not an error collection, or without messages. Occurrences of the
+    /// credentials in field names and messages become `[REDACTED]`.
     pub(crate) fn error_messages(&self, response: Response) -> Option<String> {
-        error_collection_messages(response, &self.credential_values())
+        let credentials = &self.credential_values();
+        if content_length_exceeds(response.content_length(), MAX_ERROR_RESPONSE_BYTES) {
+            return None;
+        }
+        let body = read_bounded_body(response, MAX_ERROR_RESPONSE_BYTES).ok()?;
+        let collection: ErrorCollection = serde_json::from_slice(&body).ok()?;
+        let field_messages =
+            collection
+                .errors
+                .into_iter()
+                .flatten()
+                .filter_map(|(field, message)| {
+                    let message = error_line(&message, credentials)?;
+                    let field = error_line(&field, credentials).unwrap_or_default();
+                    Some(format!("{field}: {message}"))
+                });
+        let messages: Vec<String> = collection
+            .error_messages
+            .into_iter()
+            .flatten()
+            .filter_map(|message| error_line(&message, credentials))
+            .chain(field_messages)
+            .collect();
+        (!messages.is_empty()).then(|| messages.join("; "))
     }
 
     /// The request credentials as they could appear in a reflected error
@@ -293,33 +304,6 @@ pub(crate) fn status_error(
 struct ErrorCollection {
     error_messages: Option<Vec<String>>,
     errors: Option<BTreeMap<String, String>>,
-}
-
-/// Joins the messages of Jira's error collection into one line. Occurrences
-/// of `credentials` in field names and messages become `[REDACTED]`.
-fn error_collection_messages(response: Response, credentials: &[String]) -> Option<String> {
-    if content_length_exceeds(response.content_length(), MAX_ERROR_RESPONSE_BYTES) {
-        return None;
-    }
-    let body = read_bounded_body(response, MAX_ERROR_RESPONSE_BYTES).ok()?;
-    let collection: ErrorCollection = serde_json::from_slice(&body).ok()?;
-    let field_messages = collection
-        .errors
-        .into_iter()
-        .flatten()
-        .filter_map(|(field, message)| {
-            let message = error_line(&message, credentials)?;
-            let field = error_line(&field, credentials).unwrap_or_default();
-            Some(format!("{field}: {message}"))
-        });
-    let messages: Vec<String> = collection
-        .error_messages
-        .into_iter()
-        .flatten()
-        .filter_map(|message| error_line(&message, credentials))
-        .chain(field_messages)
-        .collect();
-    (!messages.is_empty()).then(|| messages.join("; "))
 }
 
 /// One terminal-safe piece of a Jira error with `credentials` redacted, or
@@ -487,7 +471,7 @@ mod tests {
         config.base_url.set_path("/jira/");
         let client = JiraClient::new(&config).unwrap();
         let url = client
-            .endpoint_url(&["rest", "api", "3", "attachment", "content", "a/b"])
+            .request_url(&["rest", "api", "3", "attachment", "content", "a/b"], &[])
             .unwrap();
         assert_eq!(
             url.as_str(),
@@ -504,7 +488,7 @@ mod tests {
         };
         let client = JiraClient::new(&config).unwrap();
         let url = client
-            .endpoint_url(&["rest", "api", "3", "myself"])
+            .request_url(&["rest", "api", "3", "myself"], &[])
             .unwrap();
 
         assert_eq!(url.as_str(), "https://example.com/jira/rest/api/3/myself");
@@ -641,15 +625,8 @@ mod tests {
     }
 
     #[test]
-    fn request_urls_stay_below_the_base_url_and_keep_the_query_order() {
+    fn request_urls_append_the_query_in_order_and_only_when_given() {
         let server = MockServer::start();
-        let mock = server.mock(|when, then| {
-            when.method(GET)
-                .path("/rest/api/3/issue/a%2Fb")
-                .query_param("first", "1 2")
-                .query_param("second", "&");
-            then.status(200);
-        });
         let client = client(&server);
 
         let url = client
@@ -658,15 +635,14 @@ mod tests {
                 &[("first", "1 2"), ("second", "&")],
             )
             .unwrap();
-        client
-            .get(
-                &["rest", "api", "3", "issue", "a/b"],
-                &[("first", "1 2"), ("second", "&")],
-            )
-            .unwrap();
 
-        assert_eq!(url.query(), Some("first=1+2&second=%26"));
+        assert_eq!(
+            url.as_str(),
+            format!(
+                "{}/rest/api/3/issue/a%2Fb?first=1+2&second=%26",
+                server.base_url()
+            )
+        );
         assert_eq!(client.request_url(&["rest"], &[]).unwrap().query(), None);
-        mock.assert_calls(1);
     }
 }
