@@ -1,7 +1,6 @@
 mod common;
 
 use std::fs;
-use std::path::Path;
 use std::process::Output;
 
 use common::jcli_in;
@@ -350,9 +349,7 @@ fn the_user_file_outside_home_keeps_its_absolute_path() {
     assert_eq!(output.status.code(), Some(0));
     let expected = format!(
         "{}: not found\n",
-        Path::new(config_home.path())
-            .join("jcli/config.toml")
-            .display()
+        config_home.path().join("jcli/config.toml").display()
     );
     assert!(
         stdout(&output).contains(&expected),
