@@ -38,7 +38,8 @@ Use for file responsibilities or a broad refactor. Keep it shallow.
 ```text
 src/
 ├── commands.rs     # one function per command
-├── jira/           # Jira client and response models
+├── issue/          # issue read: requests, models and Markdown
+├── jira/           # shared GET-only Jira transport
 └── xray/           # Xray client, test run models and output
 ```
 
@@ -66,11 +67,11 @@ A file layout change:
 
 ```diff
  src/
- ├── jira/
- │   ├── client.rs
-+│   ├── comment.rs       # comment response models
- │   └── issue.rs
- └── adf/
+ └── issue/
+     ├── link.rs
++    ├── comment.rs       # comment response models
+     ├── model.rs
+     └── request.rs
 ```
 
 A call tree change:

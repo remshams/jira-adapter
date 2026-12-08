@@ -24,8 +24,8 @@ The following rows illustrate a hypothetical search output change.
 
 | Module | What changed | Effect on callers or boundaries |
 | --- | --- | --- |
-| `src/jira/client.rs` | Requests the `assignee` field in the search. | The search request asks Jira for one more field. |
-| `src/issue_search.rs` | Adds `assignee` to each issue in the JSON output. | Agents receive the expanded `issue search --json` contract. |
+| `src/search/request.rs` | Requests the `assignee` field in the search. | The search request asks Jira for one more field. |
+| `src/search/output.rs` | Adds `assignee` to each issue in the JSON output. | Agents receive the expanded `issue search --json` contract. |
 
 If no module changes, keep the table and use a single row stating that, with the actual scope, such as documentation or tooling. Link any updated architecture documentation or ADRs. Do not claim an ownership or dependency change when the PR only updates behavior inside an existing module.
 
