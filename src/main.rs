@@ -1,6 +1,7 @@
 mod attachments;
 mod commands;
 mod config;
+mod doctor;
 mod issue;
 mod issue_key;
 mod jira;
@@ -38,6 +39,9 @@ enum Command {
     },
     /// Print the account the configured credentials belong to
     Whoami,
+    /// Show where each setting comes from and check the Jira and Xray
+    /// credentials, without printing any setting's value
+    Doctor,
 }
 
 #[derive(Subcommand)]
@@ -161,6 +165,7 @@ fn main() {
         Command::Issue { command } => run_issue(command),
         Command::Xray { command } => run_xray(command),
         Command::Whoami => commands::whoami(),
+        Command::Doctor => commands::doctor(),
     }
 }
 
