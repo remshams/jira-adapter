@@ -7,9 +7,9 @@ use crate::attachment_selection::AttachmentSelection;
 use crate::attachments;
 use crate::config;
 use crate::issue_key::IssueKey;
-use crate::issue_search::IssueSearchOutput;
 use crate::jira::client::JiraClient;
 use crate::output::terminal_field;
+use crate::search::IssueSearchOutput;
 use crate::xray::client::XrayClient;
 use crate::xray::test_runs::{
     TestRunSortDirection, TestRunSortField, TestRunsOutput, XrayIssueKind, sort_page,
