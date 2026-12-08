@@ -5,18 +5,21 @@ use reqwest::blocking::Response;
 use serde::Deserialize;
 
 use crate::issue_key::IssueKey;
-use crate::jira::attachment::{Attachment, MAX_ATTACHMENT_ID_BYTES};
+use crate::jira::attachment::Attachment;
 use crate::jira::client::{JiraClient, JiraClientError, status_error};
 
+/// The longest attachment ID jcli accepts from Jira.
+pub(super) const MAX_ATTACHMENT_ID_BYTES: usize = 256;
+
 #[derive(Debug, Deserialize)]
-pub(crate) struct AttachmentIssue {
-    pub fields: AttachmentFields,
+struct AttachmentIssue {
+    fields: AttachmentFields,
 }
 
 #[derive(Debug, Deserialize)]
-pub(crate) struct AttachmentFields {
+struct AttachmentFields {
     #[serde(default)]
-    pub attachment: Vec<Attachment>,
+    attachment: Vec<Attachment>,
 }
 
 impl JiraClient {

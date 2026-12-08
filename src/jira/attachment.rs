@@ -1,7 +1,5 @@
 use serde::Deserialize;
 
-pub(crate) const MAX_ATTACHMENT_ID_BYTES: usize = 256;
-
 /// The attachment metadata needed to list attachments and to plan and verify
 /// a download. `created` and `mime_type` are only listed, never used for a
 /// download, so a missing or null value stays `None`.

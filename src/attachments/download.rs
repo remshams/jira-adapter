@@ -7,8 +7,9 @@ use sha2::{Digest, Sha256};
 use tempfile::{Builder, NamedTempFile};
 use thiserror::Error;
 
+use super::request::MAX_ATTACHMENT_ID_BYTES;
 use crate::issue_key::IssueKey;
-use crate::jira::attachment::{Attachment, MAX_ATTACHMENT_ID_BYTES};
+use crate::jira::attachment::Attachment;
 use crate::jira::client::{JiraClient, JiraClientError};
 
 const COPY_BUFFER_SIZE: usize = 64 * 1024;
