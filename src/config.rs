@@ -244,7 +244,7 @@ impl Sources {
     }
 
     /// How messages name the per-user TOML file, or `None` when jcli has no
-    /// usable home directory to look in.
+    /// absolute `XDG_CONFIG_HOME` or `HOME` to look in.
     pub fn user_file_label(&self) -> Option<&str> {
         self.user_file.as_ref().map(|file| file.label.as_str())
     }
