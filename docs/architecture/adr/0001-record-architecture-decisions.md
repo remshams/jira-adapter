@@ -19,10 +19,10 @@ were hard to find.
 
 Record architecture decisions as short Markdown ADRs in
 `docs/architecture/adr/`, using Status, Date, Context, Decision and
-Consequences. The [README](README.md) indexes every
-record. Accepted records are immutable apart from typo fixes and superseding
-status notes. A changed decision needs a new record that links the old one;
-partial replacements name the clauses they supersede.
+Consequences. The [README](README.md) indexes every record. Accepted records are
+immutable apart from typo fixes and superseding status notes. A changed decision
+needs a new record that links the old one; partial replacements name the clauses
+they supersede.
 
 The decisions that `PLAN.md` held are recorded as ADRs 0002 to 0009, and the
 [architecture document](../architecture.md) describes the current structure.
