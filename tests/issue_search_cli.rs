@@ -210,16 +210,23 @@ fn limits_outside_the_range_are_rejected_before_any_request() {
 }
 
 #[test]
-fn the_json_flag_is_required() {
+fn json_is_the_output_without_the_json_flag() {
     let server = MockServer::start();
-    let anything = any_request(&server);
+    let mock = search_mock(
+        &server,
+        "20",
+        200,
+        serde_json::json!({"issues": [], "isLast": true}),
+    );
 
-    let output = run(&server, &["issue", "search", "--jql", JQL]);
+    let with_flag = search(&server);
+    let without_flag = run(&server, &["issue", "search", "--jql", JQL]);
 
-    anything.assert_calls(0);
-    assert_eq!(output.status.code(), Some(2));
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(stderr.contains("--json"), "stderr: {stderr}");
+    mock.assert_calls(2);
+    assert_eq!(without_flag.status.code(), Some(0));
+    assert!(without_flag.stderr.is_empty());
+    assert_eq!(with_flag.status.code(), Some(0));
+    assert_eq!(without_flag.stdout, with_flag.stdout);
 }
 
 #[test]
