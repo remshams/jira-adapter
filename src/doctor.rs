@@ -2,9 +2,7 @@
 //! whether Jira and Xray accept the credentials. It never shows a setting's
 //! value.
 
-use std::fmt::Write;
-
-use crate::config::{JIRA_VARS, SettingState, Sources, XRAY_VARS};
+use crate::config::{DOT_ENV_LABEL, JIRA_VARS, SettingState, Sources, XRAY_VARS};
 
 /// The outcome of checking one service.
 #[derive(Debug, PartialEq, Eq)]
@@ -48,14 +46,13 @@ impl DoctorReport<'_> {
     pub(crate) fn render(&self) -> String {
         let sources = self.sources;
         let mut report = format!("Working directory: {}\n", self.working_directory);
-        report.push_str(&file_line(
-            crate::config::DOT_ENV_LABEL,
-            sources.has_dot_env(),
-        ));
-        match sources.user_file_label() {
-            Some(label) => report.push_str(&file_line(label, sources.has_user_file())),
-            None => report.push_str("User configuration file: none (neither XDG_CONFIG_HOME nor HOME is an absolute path)\n"),
-        }
+        report.push_str(&file_line(DOT_ENV_LABEL, sources.has_dot_env()));
+        report.push_str(&match sources.user_file_label() {
+            Some(label) => file_line(label, sources.has_user_file()),
+            None => "User configuration file: none \
+                     (neither XDG_CONFIG_HOME nor HOME is an absolute path)\n"
+                .to_owned(),
+        });
         report.push('\n');
         for name in JIRA_VARS.iter().chain(&XRAY_VARS) {
             let state = match sources.setting(name) {
@@ -63,11 +60,10 @@ impl DoctorReport<'_> {
                 SettingState::Empty(source) => format!("{} (empty)", sources.source_label(source)),
                 SettingState::Missing => "missing".to_owned(),
             };
-            // Writing to a String cannot fail.
-            let _ = writeln!(report, "{name}: {state}");
+            report.push_str(&format!("{name}: {state}\n"));
         }
-        let _ = writeln!(report, "\nJira: {}", self.jira.status());
-        let _ = writeln!(report, "Xray: {}", self.xray.status());
+        report.push_str(&format!("\nJira: {}\n", self.jira.status()));
+        report.push_str(&format!("Xray: {}\n", self.xray.status()));
         report
     }
 
