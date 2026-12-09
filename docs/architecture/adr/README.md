@@ -47,5 +47,5 @@ was first built; their Date is the date they were recorded.
 | [0012](0012-search-paging.md) | Page issue search up to 1000 issues | Partially superseded by [ADR 0014](0014-organize-code-by-feature.md) |
 | [0013](0013-issue-read-links-and-comments.md) | Issue links and comments in issue read | Partially superseded by [ADR 0014](0014-organize-code-by-feature.md) |
 | [0014](0014-organize-code-by-feature.md) | Organize code by feature | Accepted |
-| [0015](0015-command-forms-agents-guess.md) | Accept the command forms agents guess | Proposed |
-| [0016](0016-configuration-diagnosis.md) | Diagnose the configuration with jcli doctor | Proposed |
+| [0015](0015-command-forms-agents-guess.md) | Accept the command forms agents guess | Accepted |
+| [0016](0016-configuration-diagnosis.md) | Diagnose the configuration with jcli doctor | Accepted |
