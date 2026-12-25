@@ -697,8 +697,9 @@ The gates ([ADR 0004](adr/0004-quality-gates.md) and
   `.cargo/mutants.toml` sets a minimum test timeout of 20 seconds for the
   timeout tests.
 
-CI runs the gates in jobs; `fmt` and `clippy` share the Lint job. The `ci-success`
-job fails if any job failed or was cancelled, and a ruleset on `main` requires it.
+CI runs the gates in jobs; `fmt` and `clippy` share the Lint job, which also fails
+when `AGENTS.md` reaches 500 words. The `ci-success` job fails if any job failed
+or was cancelled, and a ruleset on `main` requires it.
 
 ## Decisions
 
