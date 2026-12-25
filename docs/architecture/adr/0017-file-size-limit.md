@@ -23,7 +23,8 @@ responsibility.
 
 The check is a Rust test, `tests/file_size.rs`. `cargo test` runs it locally and in
 CI without another tool or CI job, and the pre-commit hook runs it on its own. A
-script would have added Python or untested shell code to a project that has neither.
+script would have needed Python, which the project doesn't use, or more untested
+shell code.
 
 ## Consequences
 
