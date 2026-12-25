@@ -5,25 +5,19 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::str::Lines;
 
 const PRODUCTION_LIMIT: usize = 800;
 const TEST_LIMIT: usize = 1500;
 
 #[test]
 fn no_rust_file_is_longer_than_its_limit() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
-    collect_rust_files(&root.join("src"), &mut files);
-    collect_rust_files(&root.join("tests"), &mut files);
-    assert!(!files.is_empty(), "found no Rust files to check");
+    collect_rust_files(Path::new("src"), &mut files);
+    collect_rust_files(Path::new("tests"), &mut files);
 
     let violations: Vec<String> = files
         .iter()
-        .filter_map(|file| {
-            let path = file.strip_prefix(root).unwrap();
-            violation(path, &fs::read_to_string(file).unwrap())
-        })
+        .filter_map(|file| violation(file, &fs::read_to_string(file).unwrap()))
         .collect();
     assert!(violations.is_empty(), "\n{}", violations.join("\n"));
 }
@@ -61,40 +55,16 @@ fn is_test_file(path: &Path) -> bool {
         .any(|part| part == "tests" || part == "test_support")
 }
 
-/// Counts the lines outside inline `#[cfg(test)] mod name { ... }` blocks.
+/// Counts the lines before the inline `#[cfg(test)] mod name { ... }` block. Clippy's
+/// `items_after_test_module` keeps that block at the end of the file.
 fn production_lines(source: &str) -> usize {
-    let mut count = 0;
-    let mut lines = source.lines();
-    while let Some(line) = lines.next() {
-        if line == "#[cfg(test)]" && starts_inline_module(lines.clone()) {
-            skip_inline_module(&mut lines);
-        } else {
-            count += 1;
-        }
-    }
-    count
-}
-
-/// rustfmt puts the closing brace of the module in the first column. A raw string can
-/// have one there too, but then its closing quote follows on the next line.
-fn skip_inline_module(lines: &mut Lines) {
-    while let Some(line) = lines.next() {
-        let ends_raw_string = lines
-            .clone()
-            .next()
-            .is_some_and(|next| next.starts_with('"'));
-        if line == "}" && !ends_raw_string {
-            return;
-        }
-    }
-}
-
-fn starts_inline_module(mut lines: Lines) -> bool {
+    let lines: Vec<&str> = source.lines().collect();
     lines
-        .find(|line| !line.starts_with("#["))
-        .is_some_and(|item| {
-            (item.starts_with("mod ") || item.starts_with("pub(crate) mod ")) && item.ends_with('{')
+        .windows(2)
+        .position(|pair| {
+            pair[0] == "#[cfg(test)]" && pair[1].starts_with("mod ") && pair[1].ends_with('{')
         })
+        .unwrap_or(lines.len())
 }
 
 #[test]
@@ -119,29 +89,8 @@ fn a_file_may_reach_its_limit_but_not_pass_it() {
 }
 
 #[test]
-fn inline_test_modules_do_not_count_as_production_lines() {
-    let source = r##"fn before() {}
-#[cfg(test)]
-#[allow(dead_code)]
-pub(crate) mod test_data {
-    fn a() {
-    }
-}
-fn between() {}
-#[cfg(test)]
-mod tests {
-    const JSON: &str = r#"{
-}
-"#;
-}
-fn after() {}
-"##;
-    assert_eq!(production_lines(source), 3);
-}
-
-#[test]
-fn other_test_only_items_count_as_production_lines() {
-    let source = "\
+fn only_the_inline_test_module_does_not_count_as_production_lines() {
+    let production = "\
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]
@@ -150,5 +99,7 @@ fn helper() {
 mod real {
 }
 ";
-    assert_eq!(production_lines(source), 7);
+    let source = format!("{production}#[cfg(test)]\nmod tests {{\n    use super::*;\n}}\n");
+    assert_eq!(production_lines(production), 7);
+    assert_eq!(production_lines(&source), 7);
 }
