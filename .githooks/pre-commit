@@ -4,7 +4,8 @@ if ! cargo fmt --check --quiet; then
     echo "pre-commit: 'cargo fmt --check' failed; run 'cargo fmt' and re-stage" >&2
     exit 1
 fi
-if ! output=$(cargo test --quiet --test file_size 2>&1); then
+# A worktree can use the hook of another checkout, so its branch may not have the test yet.
+if [ -f tests/file_size.rs ] && ! output=$(cargo test --quiet --test file_size 2>&1); then
     echo "$output" >&2
     echo "pre-commit: 'cargo test --test file_size' failed" >&2
     exit 1
