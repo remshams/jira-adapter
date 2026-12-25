@@ -49,3 +49,4 @@ was first built; their Date is the date they were recorded.
 | [0014](0014-organize-code-by-feature.md) | Organize code by feature | Accepted |
 | [0015](0015-command-forms-agents-guess.md) | Accept the command forms agents guess | Accepted |
 | [0016](0016-configuration-diagnosis.md) | Diagnose the configuration with jcli doctor | Accepted |
+| [0017](0017-file-size-limit.md) | Limit the length of Rust files | Accepted |

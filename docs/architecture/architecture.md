@@ -680,12 +680,15 @@ one the test provides. Tests that reach Jira or Xray start their own `httpmock`
 server, and the tests assert only on stdout, stderr, exit codes and written
 files.
 
-The gates ([ADR 0004](adr/0004-quality-gates.md)):
+The gates ([ADR 0004](adr/0004-quality-gates.md) and
+[ADR 0017](adr/0017-file-size-limit.md)):
 
 - `cargo fmt --check`, also run by the `.githooks/pre-commit` hook.
 - `cargo clippy --all-targets -- -D warnings`. `Cargo.toml` also denies the whole
   `clippy::all` group.
-- `cargo test`.
+- `cargo test`. It includes `tests/file_size.rs`, which fails when a Rust file has
+  more than 800 lines, or 1,500 for test files. Inline `#[cfg(test)]` modules don't
+  count. The pre-commit hook runs this test too.
 - `cargo llvm-cov` for coverage and `cargo crap` for the CRAP score, with the
   threshold in `.cargo-crap.toml`.
 - `cargo machete` for unused dependencies.
