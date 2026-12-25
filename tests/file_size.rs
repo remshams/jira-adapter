@@ -9,6 +9,11 @@ use std::path::{Path, PathBuf};
 const PRODUCTION_LIMIT: usize = 800;
 const TEST_LIMIT: usize = 1500;
 
+const PRODUCTION_ADVICE: &str = "Split it by feature or responsibility. \
+    Don't move lines into a file such as helpers2 to get below the limit.";
+const TEST_ADVICE: &str = "If it covers several features, split it by feature. \
+    If it covers only one, raise TEST_LIMIT in tests/file_size.rs instead of splitting it.";
+
 #[test]
 fn no_rust_file_is_longer_than_its_limit() {
     let mut files = Vec::new();
@@ -34,15 +39,18 @@ fn collect_rust_files(directory: &Path, files: &mut Vec<PathBuf>) {
 }
 
 fn violation(path: &Path, source: &str) -> Option<String> {
-    let (lines, limit) = if is_test_file(path) {
-        (source.lines().count(), TEST_LIMIT)
+    let (lines, limit, advice) = if is_test_file(path) {
+        (source.lines().count(), TEST_LIMIT, TEST_ADVICE)
     } else {
-        (production_lines(source), PRODUCTION_LIMIT)
+        (
+            production_lines(source),
+            PRODUCTION_LIMIT,
+            PRODUCTION_ADVICE,
+        )
     };
     (lines > limit).then(|| {
         format!(
-            "{} has {lines} lines, {limit} are allowed. Split it by feature or responsibility. \
-             Don't move lines into a file such as helpers2 to get below the limit.",
+            "{} has {lines} lines, {limit} are allowed. {advice}",
             path.display()
         )
     })
@@ -69,22 +77,22 @@ fn production_lines(source: &str) -> usize {
 
 #[test]
 fn a_file_may_reach_its_limit_but_not_pass_it() {
-    for (path, limit) in [
-        ("src/issue/markdown.rs", 800),
-        ("src/jira/test_support.rs", 1500),
-        ("src/issue/markdown/tests.rs", 1500),
-        ("tests/common/mod.rs", 1500),
+    for (path, limit, advice) in [
+        ("src/issue/markdown.rs", PRODUCTION_LIMIT, PRODUCTION_ADVICE),
+        ("src/jira/test_support.rs", TEST_LIMIT, TEST_ADVICE),
+        ("src/issue/markdown/tests.rs", TEST_LIMIT, TEST_ADVICE),
+        ("tests/common/mod.rs", TEST_LIMIT, TEST_ADVICE),
     ] {
         let path = Path::new(path);
         assert_eq!(violation(path, &"x\n".repeat(limit)), None);
 
         let message = violation(path, &"x\n".repeat(limit + 1)).unwrap();
         let expected = format!(
-            "{} has {} lines, {limit} are allowed. Split it by feature or responsibility.",
+            "{} has {} lines, {limit} are allowed. {advice}",
             path.display(),
             limit + 1
         );
-        assert!(message.starts_with(&expected), "{message}");
+        assert_eq!(message, expected);
     }
 }
 
