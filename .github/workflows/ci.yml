@@ -28,6 +28,13 @@ jobs:
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - name: AGENTS.md word limit
+        run: |
+          words=$(wc -w < AGENTS.md)
+          if [ "$words" -ge 500 ]; then
+            echo "::error file=AGENTS.md::AGENTS.md has $words words. Every agent session loads it, so it must stay under 500. Move rules into a check or a file in docs/agents, and remove lines agents don't need."
+            exit 1
+          fi
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
 
