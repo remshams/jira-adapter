@@ -1,6 +1,11 @@
 #!/bin/sh
-# Reject commits that would land unformatted Rust code.
+# Reject commits that would land unformatted Rust code or a Rust file over its size limit.
 if ! cargo fmt --check --quiet; then
     echo "pre-commit: 'cargo fmt --check' failed; run 'cargo fmt' and re-stage" >&2
+    exit 1
+fi
+if ! output=$(cargo test --quiet --test file_size 2>&1); then
+    echo "$output" >&2
+    echo "pre-commit: 'cargo test --test file_size' failed" >&2
     exit 1
 fi
