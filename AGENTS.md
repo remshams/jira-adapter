@@ -1,128 +1,33 @@
 # AGENTS.md
 
-jcli is a read-only Rust CLI that coding agents use to read Jira Cloud. It prints
-issues as Markdown, searches issues with JQL, downloads attachments, lists Xray
-test runs and diagnoses its own configuration with `jcli doctor`.
+jcli is a read-only Rust CLI that coding agents use to read Jira Cloud and Xray. `cargo install --path .` installs the current version. Other projects use the [agent skill](skills/jira/SKILL.md) through a link to `skills/jira` in the agent's skill directory.
 
-Install it with `cargo install --path <checkout>`, which puts the `jcli` binary in
-`~/.cargo/bin`. Configure it with environment variables, a `.env` file in the
-working directory (copy `.env.tpl` and uncomment the settings you use), or
-`$XDG_CONFIG_HOME/jcli/config.toml` (default `~/.config/jcli/config.toml`). The
-environment wins over `.env`, and `.env` wins over the TOML file. The Xray settings
-are only needed for `jcli xray ...` commands. Run `jcli --help` for the commands.
-The agent skill in `skills/jira/SKILL.md` describes how to use jcli. To use it in
-other projects, link it into the agent's skill directory, for example
-`ln -s <checkout>/skills/jira ~/.claude/skills/jira`. Update the skill in the same
-change when the CLI contract changes.
+The [architecture document](docs/architecture/architecture.md) and the [decision records](docs/architecture/adr/README.md) explain why the code is the way it is. Accepted records are immutable, and their index says which changes need a new one. Before you hand off a change, run the checks in [Checks](docs/agents/checks.md).
 
-## Architecture documentation
+## Design
 
-Start with [the architecture document](docs/architecture/architecture.md). Use the
-`architecture-docs` skill to change it, and update it in the same change when
-modules, dependencies, processes, external systems, requests or the CLI contract
-change. The [ADR index](docs/architecture/adr/README.md) records decisions and
-explains when to add or supersede a record. `architecture.html` is generated
-from `architecture.md`; regenerate it in the same change and never edit it by
-hand.
+- Keep the project small and simple. Handle realistic failures only, not speculative edge cases or race conditions.
+- Organize code by feature, not by layer or external system. Features never import each other, and only `main` and `commands` import features. Nothing checks this.
+- Use the [domain words](docs/architecture/architecture.md#domain-language) of Jira and Xray in code, docs and output, one word per concept.
+- Parse input once, where it enters the tool, into a type that only holds valid values, such as `IssueKey`. Give a closed set of states its own type, such as `XrayIssueKind`, instead of strings or booleans.
+- The serde response models hold only the requested fields and are the model. Don't add entities, repositories, a mapping layer, or an interface or folder just to match a pattern.
 
-## General
-
-- Always apply the `unslop` skill when writing or editing any text (responses, code comments, docs, commit messages, etc.)
-
-## Domain language
-
-Jira and Xray own the domain; jcli only reads it.
-
-- Use the project's ubiquitous language: the words the domain uses, such as
-  `issue` and `attachment`. Use the same word in code, docs, output and
-  conversation, and don't switch between synonyms for one concept.
-- Organize code by feature, such as reading an issue, searching or attachments,
-  not by layer or by external system. Code that several features share stays in
-  shared modules.
-- Parse input such as an issue key once, where it enters the tool, into a type
-  that only holds valid values, as `IssueKey` and `AttachmentSelection` do. Pass
-  that type on instead of the raw string.
-- Give a closed set of known states its own type, such as `XrayIssueKind` or the
-  test run sort options, instead of strings or booleans.
-- The serde response models, which hold only the requested fields, are the
-  model. Don't add entities, aggregates, repositories, domain events or a
-  mapping layer between the Jira or Xray response and the output, and don't add
-  a layer, interface or folder just to match a pattern; keeping the project
-  small wins.
-
-## Development
-
-Keep the project small and simple. Handle realistic failure modes only; avoid
-speculative edge-case and race-condition hardening. See the Trust model section
-for local input.
-
-Enable the pre-commit hook once per clone with `git config core.hooksPath .githooks`.
-It runs `cargo fmt --check`.
-
-## Validation
-
-- After completing a task or feature, run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, `cargo machete`, the changed-code mutation check `git diff --src-prefix=a/ --dst-prefix=b/ <base>... > mutants.diff && cargo mutants --in-diff mutants.diff` (`<base>` is the branch the PR targets, usually `origin/main`; the prefix flags keep the `a/` and `b/` paths that `cargo mutants` expects when git's `diff.mnemonicPrefix` or `diff.noprefix` is set, which otherwise makes it test no mutants), `cargo llvm-cov --lcov --output-path lcov.info`, and `cargo crap --lcov lcov.info` before handoff. A full `cargo mutants` run is optional locally; CI runs it on `main`.
-- Use cargo-mutants 27.1.0. Install it with `cargo install --locked cargo-mutants --version 27.1.0` if it is unavailable.
-- Use cargo-machete 0.9.2. Install it with `cargo install --locked cargo-machete --version 0.9.2` if it is unavailable.
-- Use cargo-llvm-cov 0.9.0 and cargo-crap 0.4.3. Install them with `rustup component add llvm-tools-preview`, `cargo +stable install --locked --version 0.9.0 cargo-llvm-cov`, and `cargo +stable install --locked --version 0.4.3 cargo-crap` if they are unavailable.
-- Treat formatting differences, clippy findings, unused dependencies, missed and timed-out mutants, and CRAP scores above the configured threshold as failures. Report any that cannot be resolved.
-
-## End-to-end tests
-
-- Write E2E tests as black-box tests. Drive the application only through its public interface (CLI, HTTP API, or UI) and assert only on externally observable results such as output, exit codes, responses, persisted files, or rendered UI.
-- Do not import internal modules, call internal functions, mock internal components, or inspect internal state from E2E tests. Set up preconditions through the public interface where possible. Test harness code that starts real external dependencies (servers, databases, proxies) is fine.
-
-## GitHub issues
-
-Follow the [GitHub issue guide](docs/github-issues.md) when creating or updating an
-issue. Apply the `unslop` skill to the title and body before publishing.
-
-## Pull request descriptions
-
-Follow the [pull request description guide](docs/pull-request-descriptions.md)
-when creating or updating a PR description. Apply the `unslop` skill before
-publishing it. When you open a PR, decide whether it needs the `human review required`
-label, as the guide describes, and set it.
-
-Merge a PR with the label only after the maintainer approves it, through a GitHub review
-or a message. Merge a PR without the label once CI passes and its CodeRabbit review is
-handled. Leave the label on after approval.
-
-## CodeRabbit
-
-- CodeRabbit does not review pull requests automatically. Each PR gets one CodeRabbit review.
-- Request it only when the PR is finished: your own review rounds are done, CI passes, and the branch is rebased onto its base. For a stack, wait until every layer is finished, then request one review per layer. Use `gh pr comment <n> --body "@coderabbitai review"`.
-- Fix all actionable findings in one push and add a regression test for every fix that changes behavior. Reply on each thread with the commit that fixes it, or the reason for declining.
-- Before replying, review the fix commits against the commit CodeRabbit reviewed, and check that each "Fixed in <sha>" reply points to a commit that addresses that finding.
-- Do not request another review, except when a fix changes production behavior for a Major or Critical finding. Then request one incremental review with `@coderabbitai review`.
-- If CodeRabbit replies that the rate limit is exceeded, wait the stated time, then trigger the request again. Count from when its message was posted; the number in it does not count down.
+In the same change, update `skills/jira/SKILL.md` when the CLI contract (commands, flags, output, exit codes) changes, and the architecture document, with the `architecture-docs` skill, when the contract, modules, dependencies, external systems or requests change. Nothing checks either.
 
 ## Trust model
 
-jcli assumes good user behavior:
+Local input, such as configuration files and `JIRA_BASE_URL`, is trusted. Validate only what the code needs to work, for example that the base URL parses. Don't add size caps, symlink or permission checks, or scheme allowlists for it. Responses from Jira and Xray are not trusted.
 
-- Configuration files and directories (`~/.config/jcli/config.toml`, the CWD `.env`) are set up properly.
-- Values such as `JIRA_BASE_URL` are properly formatted.
+Failures must still speak: one short line on stderr that names the missing setting or the affected file, and a non-zero exit code. Never print credentials or file contents.
 
-Do not add in-depth validation or defensive checks for local input: no
-size caps, symlink or FIFO hardening, permission probes, or
-transport-scheme allowlists. Validate only what the code needs in order to
-function (for example, the base URL must parse as a URL so relative API
-paths can be joined onto it).
+## Issues and pull requests
 
-Failures must still speak: report a short one-line error on stderr that
-names the missing setting or the affected file, exit non-zero, and never
-echo credentials or file contents.
+- Leave credentials and private Jira content out of issues, pull requests and test fixtures.
+- In an issue, name the affected part of the CLI contract, and mark assumptions about Jira or Xray responses as such.
+- Say in the PR whether new behavior was checked against a real Jira or Xray, or only against `httpmock`.
+- Besides the cases in the `pull-request-description` skill, a PR needs the `human review required` label when it changes configuration sources, exit codes, module boundaries or the pre-commit hook.
+- Merge a PR with the label only after the maintainer approves it, in a GitHub review or a message, and leave the label on. Merge one without it once CI passes.
 
 ## Commits
 
-- Use Conventional Commits: `<type>(<scope>): <description>`, e.g. `feat(JiraClient): ...`.
-  Valid types: `feat`, `fix`, `refactor`, `chore`, `build`, `docs`, `perf`, `test`,
-  `style`, `ci`, `revert`.
-- Include the affected component or module name as the scope, in PascalCase.
-- For e2e changes, prefix the component/module scope with `e2e-`, e.g.
-  `test(e2e-IssueSearch): ...`.
-- Unless instructed otherwise, commit changes in meaningful implementation chunks.
-- Never mix files from different components or modules in one commit. Each commit
-  must have a single component/module scope. Split changes across modules into
-  separate commits. Repository moves and codebase formatting may each use one commit.
+Use Conventional Commits with one of these types: `feat`, `fix`, `refactor`, `chore`, `build`, `docs`, `perf`, `test`, `style`, `ci`, `revert`. A repository move or a formatting run may be one commit across modules.
